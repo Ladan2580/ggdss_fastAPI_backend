@@ -247,24 +247,24 @@ def _render_card_pdf(data: dict):
     )
     story = []
 
-    # ---------------- styles (compact) ----------------
+    # ---------------- styles (larger fonts) ----------------
     def style(name, **kw):
-        base = dict(fontName="Helvetica", fontSize=8, leading=9.5, textColor=INK, alignment=0)
+        base = dict(fontName="Helvetica", fontSize=9, leading=11, textColor=INK, alignment=0)
         base.update(kw)
         return ParagraphStyle(name, **base)
 
-    school_title   = style("SchoolTitle", fontName="Helvetica-Bold", fontSize=12, leading=14, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=0.6)
-    school_address = style("SchoolAddress", fontSize=7.5, leading=9, textColor=MUTED, alignment=TA_CENTER)
-    motto_style    = style("Motto", fontName="Helvetica-Oblique", fontSize=8, leading=9.5, textColor=SAGE_DEEP, alignment=TA_CENTER)
-    card_title     = style("CardTitle", fontName="Helvetica-Bold", fontSize=11, leading=13, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=1.8)
-    section_style  = style("Section", fontName="Helvetica-Bold", fontSize=7.5, leading=9, textColor=SAGE_DEEP, charSpace=0.6)
-    info_value     = style("InfoValue", fontSize=8.5, leading=10)
-    table_header   = style("TableHeader", fontName="Helvetica-Bold", fontSize=6.5, leading=8, textColor=SAGE_DEEP, alignment=TA_CENTER)
-    table_body     = style("TableBody", fontSize=7.5, leading=9)
-    table_center   = style("TableCenter", fontSize=7.5, leading=9, alignment=TA_CENTER)
-    remark_text    = style("RemarkText", fontName="Helvetica-Oblique", fontSize=7.5, leading=9)
-    signature      = style("Signature", fontName="Helvetica-Bold", fontSize=7.5, leading=9, textColor=MUTED, alignment=TA_CENTER, charSpace=0.6)
-    footer_style   = style("Footer", fontName="Helvetica-Bold", fontSize=7.5, leading=9, textColor=MUTED, alignment=TA_CENTER, charSpace=1.8)
+    school_title   = style("SchoolTitle", fontName="Helvetica-Bold", fontSize=14, leading=16, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=0.6)
+    school_address = style("SchoolAddress", fontSize=8.5, leading=10, textColor=MUTED, alignment=TA_CENTER)
+    motto_style    = style("Motto", fontName="Helvetica-Oblique", fontSize=9, leading=11, textColor=SAGE_DEEP, alignment=TA_CENTER)
+    card_title     = style("CardTitle", fontName="Helvetica-Bold", fontSize=13, leading=15, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=1.8)
+    section_style  = style("Section", fontName="Helvetica-Bold", fontSize=8.5, leading=10, textColor=SAGE_DEEP, charSpace=0.6)
+    info_value     = style("InfoValue", fontSize=9.5, leading=11.5)
+    table_header   = style("TableHeader", fontName="Helvetica-Bold", fontSize=7.5, leading=9, textColor=SAGE_DEEP, alignment=TA_CENTER)
+    table_body     = style("TableBody", fontSize=8.5, leading=10)
+    table_center   = style("TableCenter", fontSize=8.5, leading=10, alignment=TA_CENTER)
+    remark_text    = style("RemarkText", fontName="Helvetica-Oblique", fontSize=8.5, leading=10.5)
+    signature      = style("Signature", fontName="Helvetica-Bold", fontSize=8.5, leading=10, textColor=MUTED, alignment=TA_CENTER, charSpace=0.6)
+    footer_style   = style("Footer", fontName="Helvetica-Bold", fontSize=8.5, leading=10, textColor=MUTED, alignment=TA_CENTER, charSpace=1.8)
 
     def safe(value):
         return escape(str(value)) if value not in (None, "") else "—"
@@ -293,7 +293,7 @@ def _render_card_pdf(data: dict):
     logo_path = assets_dir / "school_logo.jpeg"
     logo = ""
     if logo_path.exists():
-        logo = RLImage(str(logo_path), width=1.8 * cm, height=1.8 * cm, kind="proportional")
+        logo = RLImage(str(logo_path), width=1.9 * cm, height=1.9 * cm, kind="proportional")
 
     school_details = [
         Paragraph("GOVERNMENT GIRLS DAY SECONDARY SCHOOL TUDUN WADA", school_title),
@@ -301,7 +301,7 @@ def _render_card_pdf(data: dict):
         Spacer(1, 1),
         Paragraph("Motto: The Key to Serenity and Ease", motto_style),
     ]
-    header = Table([[logo, school_details]], colWidths=[2.3 * cm, 16.1 * cm])
+    header = Table([[logo, school_details]], colWidths=[2.4 * cm, 16.0 * cm])
     header.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("ALIGN",  (0, 0), (0, 0),  "CENTER"),
@@ -329,8 +329,8 @@ def _render_card_pdf(data: dict):
 
     def info_cell(label, value):
         return Paragraph(
-            f'<font color="#7A8C82" size="6"><b>{label}</b></font><br/>'
-            f'<font color="#2E3A34" size="8">{value}</font>',
+            f'<font color="#7A8C82" size="7"><b>{label}</b></font><br/>'
+            f'<font color="#2E3A34" size="9">{value}</font>',
             info_value,
         )
 
@@ -357,14 +357,15 @@ def _render_card_pdf(data: dict):
         ("VALIGN",    (0, 0), (-1, -1), "MIDDLE"),
         ("LEFTPADDING",  (0, 0), (-1, -1), 7),
         ("RIGHTPADDING", (0, 0), (-1, -1), 7),
-        ("TOPPADDING",   (0, 0), (-1, -1), 2.5),
-        ("BOTTOMPADDING",(0, 0), (-1, -1), 2.5),
+        ("TOPPADDING",   (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING",(0, 0), (-1, -1), 3),
     ]))
     story += [info_table, Spacer(1, 0.18 * cm)]
 
     # ---------------- marks table ----------------
     # Renders exactly the number of subjects the student has (no blank padding).
-    # Compact row padding + 7.5pt font guarantees up to 15 subjects fit on one A4 page.
+    # Tighter row padding (1.0 pt) + compact leading keeps up to 15 subjects on one A4 page
+    # even with the larger 8.5 pt body font.
     headers = ["SUBJECT", "ASSIGN. (10)", "1ST CA (10)", "2ND CA (10)", "EXAM  (70)", "TOTAL (100)", "GRADE", "REMARK"]
     rows = [[Paragraph(h, table_header) for h in headers]]
 
@@ -397,8 +398,8 @@ def _render_card_pdf(data: dict):
         ("ALIGN",  (1, 0), (-1, -1), "CENTER"),
         ("LEFTPADDING",  (0, 0), (-1, -1), 3),
         ("RIGHTPADDING", (0, 0), (-1, -1), 3),
-        ("TOPPADDING",   (0, 0), (-1, -1), 1.2),
-        ("BOTTOMPADDING",(0, 0), (-1, -1), 1.2),
+        ("TOPPADDING",   (0, 0), (-1, -1), 1.0),
+        ("BOTTOMPADDING",(0, 0), (-1, -1), 1.0),
     ]))
     story += [marks_table, Spacer(1, 0.18 * cm)]
 
@@ -414,12 +415,12 @@ def _render_card_pdf(data: dict):
     ]
     summary_cells = [
         Paragraph(
-            f'<font color="#7A8C82" size="6"><b>{label}</b></font><br/>'
-            f'<font color="#2E3A34" size="10"><b>{safe(value)}</b></font>',
+            f'<font color="#7A8C82" size="7"><b>{label}</b></font><br/>'
+            f'<font color="#2E3A34" size="12"><b>{safe(value)}</b></font>',
             ParagraphStyle(
                 f"Sum_{i}",
                 fontName="Helvetica-Bold",
-                leading=12,
+                leading=14,
                 alignment=TA_CENTER,
             ),
         )

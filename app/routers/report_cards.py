@@ -1,9 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, Request
+from fastapi import APIRouter, Depends, HTTPException, Response
 from datetime import datetime, timezone
 from io import BytesIO
-import hashlib
-import hmac
-import json
 import os
 import sys
 from pathlib import Path
@@ -21,10 +18,7 @@ from reportlab.platypus import (
     Table,
     TableStyle,
     Image as RLImage,
-    KeepTogether,
 )
-
-import qrcode
 
 from ..database import db
 from ..dependencies import require_roles
@@ -33,8 +27,6 @@ from .results import get_grading
 
 router = APIRouter(prefix="/report-cards", tags=["report-cards"])
 ALLOWED = ("super_admin", "school_admin", "teacher")
-
-REPORT_CARD_SECRET = os.environ.get("REPORT_CARD_SECRET", "change-me-in-prod")
 
 
 # ============================================================
@@ -113,25 +105,33 @@ async def _build_card(
     class_size = 0
 
     try:
+        # 1. Get all published results for the ENTIRE class (not just this student)
         all_results = await db.subject_results.find({
             "session_id": oid(session_id),
             "class_id": oid(class_id),
             "status": "published",
         }).to_list(10000)
 
+        # 2. Group by student_id and calculate total scores
         student_totals = {}
         for r in all_results:
             s_id = str(r["student_id"])
             if s_id not in student_totals:
                 student_totals[s_id] = 0
+            
+            # Sum only if all components exist
             if None not in (r.get("assignment"), r.get("first_ca"), r.get("second_ca"), r.get("exam")):
                 student_totals[s_id] += (
                     r["assignment"] + r["first_ca"] + r["second_ca"] + r["exam"]
                 )
 
+        # 3. Sort students by total score descending
         sorted_totals = sorted(student_totals.items(), key=lambda x: x[1], reverse=True)
+        
+        # 4. Get the class size (number of students with results)
         class_size = len(sorted_totals)
 
+        # 5. Find this student's position
         for index, (s_id, _) in enumerate(sorted_totals):
             if s_id == student_id:
                 pos = index + 1
@@ -148,11 +148,9 @@ async def _build_card(
             "admission_no": student.get("admission_no"),
             "gender": student.get("gender"),
         },
-        "session_id": session_id,
-        "class_id": class_id,
         "session_name": session["name"],
         "term": session["term"],
-        "class_name": cls["name"],
+        "class_name": cls["name"],  # exactly as saved in DB (e.g. "JSS1A")
         "subjects": subjects_out,
         "summary": {
             "total_score": total,
@@ -166,34 +164,6 @@ async def _build_card(
         "attendance": None,
         "issued_at": datetime.now(timezone.utc).isoformat(),
     }
-
-
-# ============================================================
-# QR / VERIFICATION HELPERS
-# ============================================================
-def _make_verify_token(student_id: str, session_id: str, class_id: str) -> str:
-    payload = {"s": student_id, "ss": session_id, "c": class_id}
-    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True)
-    sig = hmac.new(
-        REPORT_CARD_SECRET.encode(), raw.encode(), hashlib.sha256
-    ).hexdigest()[:16]
-    return f"{raw}|{sig}"
-
-
-def _build_qr_image(verify_url: str, size_cm: float = 2.2) -> RLImage:
-    qr = qrcode.QRCode(
-        version=None,
-        error_correction=qrcode.constants.ERROR_CORRECT_M,
-        box_size=6,
-        border=1,
-    )
-    qr.add_data(verify_url)
-    qr.make(fit=True)
-    img = qr.make_image(fill_color="#2E3A34", back_color="white")
-    buf = BytesIO()
-    img.save(buf, format="PNG")
-    buf.seek(0)
-    return RLImage(buf, width=size_cm * cm, height=size_cm * cm)
 
 
 # ============================================================
@@ -214,48 +184,19 @@ async def get_report_card_pdf(
     session_id: str,
     class_id: str,
     student_id: str,
-    request: Request,
     _=Depends(require_roles(*ALLOWED)),
 ):
     data = await _build_card(session_id, class_id, student_id)
-    return _render_card_pdf(data, request=request)
-
-
-@router.get("/verify/{token}")
-async def verify_report_card(token: str):
-    """Public endpoint the QR code points to."""
-    try:
-        raw, sig = token.rsplit("|", 1)
-        expected = hmac.new(
-            REPORT_CARD_SECRET.encode(), raw.encode(), hashlib.sha256
-        ).hexdigest()[:16]
-        if not hmac.compare_digest(sig, expected):
-            raise ValueError("bad signature")
-        payload = json.loads(raw)
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid verification token")
-
-    student = await db.students.find_one({"_id": oid(payload["s"])})
-    session = await db.sessions.find_one({"_id": oid(payload["ss"])})
-    cls = await db.classes.find_one({"_id": oid(payload["c"])})
-    if not (student and session and cls):
-        raise HTTPException(status_code=404, detail="Record not found")
-
-    return {
-        "valid": True,
-        "student_name": student.get("full_name"),
-        "admission_no": student.get("admission_no"),
-        "session": session.get("name"),
-        "term": session.get("term"),
-        "class": cls.get("name"),
-        "verified_at": datetime.now(timezone.utc).isoformat(),
-    }
+    return _render_card_pdf(data)
 
 
 # ============================================================
-# PDF RENDERER (single A4 page, up to 15 subjects)
+# PDF RENDERER
 # ============================================================
-def _render_card_pdf(data: dict, request: Request | None = None):
+def _render_card_pdf(data: dict):
+    """Render a student report card as a PDF."""
+
+    # ---------------- palette ----------------
     INK       = colors.HexColor("#2E3A34")
     MUTED     = colors.HexColor("#7A8C82")
     SAGE      = colors.HexColor("#A8C3B0")
@@ -269,13 +210,13 @@ def _render_card_pdf(data: dict, request: Request | None = None):
 
     # ---------------- auto-remark ----------------
     _REMARK_BANDS = [
-        (90, 100,  "An outstanding performance. Keep up the excellent work.", "Excellent result. You are a credit to the school — sustain this standard."),
+        (90, 100, "An outstanding performance. Keep up the excellent work.", "Excellent result. You are a credit to the school — sustain this standard."),
         (80, 89.99, "A very good result. Aim even higher next term.", "Very good performance. With a little more effort you can reach the top."),
         (70, 79.99, "A good result. There is clear room for improvement.", "Good performance. Stay focused and your grades will rise further."),
         (60, 69.99, "A fair result. More consistency at home and in class is needed.", "Fair performance. Greater discipline and study habits will yield better results."),
         (50, 59.99, "A pass, but effort must improve significantly next term.", "You have passed, but much more commitment is expected. Work harder."),
         (40, 49.99, "Below average. Serious improvement is required.", "Unsatisfactory. You must take your studies far more seriously."),
-        (0,  39.99, "A weak result. Immediate and sustained effort is essential.", "Poor performance. This is unacceptable — a complete change of attitude is required."),
+        (0, 39.99, "A weak result. Immediate and sustained effort is essential.", "Poor performance. This is unacceptable — a complete change of attitude is required."),
     ]
 
     def _auto_remark(average, role: str = "teacher") -> str:
@@ -288,7 +229,9 @@ def _render_card_pdf(data: dict, request: Request | None = None):
                 return teacher_r if role == "teacher" else principal_r
         return ""
 
+    # ---------------- class label (exactly as in DB) ----------------
     def _class_label() -> str:
+        """Return the class name exactly as saved in the database."""
         label = str(data.get("class_name", "")).strip().upper()
         return label or "—"
 
@@ -298,44 +241,43 @@ def _render_card_pdf(data: dict, request: Request | None = None):
             return str(supplied)
         return datetime.now().strftime("%d %B %Y")
 
-    # ---------------- document (compact margins) ----------------
+    # ---------------- document ----------------
     buf = BytesIO()
     doc = SimpleDocTemplate(
         buf,
         pagesize=A4,
-        rightMargin=0.8 * cm,
-        leftMargin=0.8 * cm,
-        topMargin=0.4 * cm,
-        bottomMargin=0.4 * cm,
+        rightMargin=1.0 * cm,
+        leftMargin=1.0 * cm,
+        topMargin=0.6 * cm,
+        bottomMargin=0.8 * cm,
         title="Student Report Card",
         author="Government Girls Day Secondary School",
     )
     story = []
 
-    # ---------------- styles (compact) ----------------
+    # ---------------- styles ----------------
     def style(name, **kw):
-        base = dict(fontName="Helvetica", fontSize=8, leading=9.5, textColor=INK, alignment=0)
+        base = dict(fontName="Helvetica", fontSize=9, leading=12, textColor=INK, alignment=0)
         base.update(kw)
         return ParagraphStyle(name, **base)
 
-    school_title   = style("SchoolTitle", fontName="Helvetica-Bold", fontSize=12, leading=14, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=0.6)
-    school_address = style("SchoolAddress", fontSize=7.5, leading=9, textColor=MUTED, alignment=TA_CENTER)
-    motto_style    = style("Motto", fontName="Helvetica-Oblique", fontSize=8, leading=9.5, textColor=SAGE_DEEP, alignment=TA_CENTER)
-    card_title     = style("CardTitle", fontName="Helvetica-Bold", fontSize=11, leading=13, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=1.8)
-    section_style  = style("Section", fontName="Helvetica-Bold", fontSize=7.5, leading=9, textColor=SAGE_DEEP, charSpace=0.6)
-    info_value     = style("InfoValue", fontSize=8.5, leading=10)
-    table_header   = style("TableHeader", fontName="Helvetica-Bold", fontSize=6.5, leading=8, textColor=SAGE_DEEP, alignment=TA_CENTER)
-    table_body     = style("TableBody", fontSize=7.5, leading=9)
-    table_center   = style("TableCenter", fontSize=7.5, leading=9, alignment=TA_CENTER)
-    remark_text    = style("RemarkText", fontName="Helvetica-Oblique", fontSize=7.5, leading=9)
-    footer_style   = style("Footer", fontName="Helvetica-Bold", fontSize=7.5, leading=9, textColor=MUTED, alignment=TA_CENTER, charSpace=1.8)
-    caption_style  = style("Caption", fontSize=5.5, leading=7, textColor=MUTED, alignment=TA_CENTER)
+    school_title   = style("SchoolTitle", fontName="Helvetica-Bold", fontSize=15, leading=18, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=1)
+    school_address = style("SchoolAddress", fontSize=9, leading=11, textColor=MUTED, alignment=TA_CENTER)
+    motto_style    = style("Motto", fontName="Helvetica-Oblique", fontSize=9.5, leading=12, textColor=SAGE_DEEP, alignment=TA_CENTER)
+    card_title     = style("CardTitle", fontName="Helvetica-Bold", fontSize=14, leading=17, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=2.5)
+    section_style  = style("Section", fontName="Helvetica-Bold", fontSize=9, leading=12, textColor=SAGE_DEEP, charSpace=1)
+    info_value     = style("InfoValue", fontSize=10, leading=13)
+    table_header   = style("TableHeader", fontName="Helvetica-Bold", fontSize=8, leading=10, textColor=SAGE_DEEP, alignment=TA_CENTER)
+    table_body     = style("TableBody", fontSize=9, leading=11)
+    table_center   = style("TableCenter", fontSize=9, leading=11, alignment=TA_CENTER)
+    remark_text    = style("RemarkText", fontName="Helvetica-Oblique", fontSize=9.5, leading=12)
+    signature      = style("Signature", fontName="Helvetica-Bold", fontSize=9, leading=11, textColor=MUTED, alignment=TA_CENTER, charSpace=1)
+    footer_style   = style("Footer", fontName="Helvetica-Bold", fontSize=9, leading=11, textColor=MUTED, alignment=TA_CENTER, charSpace=2.5)
 
     def safe(value):
         return escape(str(value)) if value not in (None, "") else "—"
 
-    def panel(flowables, width=18.4, bg=WHITE, border=SAGE,
-              pad_top=4, pad_bottom=4, pad_lr=6, spine=None):
+    def panel(flowables, width=18, bg=WHITE, border=SAGE, pad_top=7, pad_bottom=7, pad_lr=10, spine=None):
         t = Table([[flowables]], colWidths=[width * cm])
         rules = [
             ("BACKGROUND", (0, 0), (-1, -1), bg),
@@ -355,34 +297,34 @@ def _render_card_pdf(data: dict, request: Request | None = None):
     logo_path = Path(__file__).resolve().parent.parent / "assets" / "school_logo.jpeg"
     logo = ""
     if logo_path.exists():
-        logo = RLImage(str(logo_path), width=1.8 * cm, height=1.8 * cm, kind="proportional")
+        logo = RLImage(str(logo_path), width=2.6 * cm, height=2.6 * cm, kind="proportional")
 
     school_details = [
         Paragraph("GOVERNMENT GIRLS DAY SECONDARY SCHOOL", school_title),
         Paragraph("Tudun Wada, Birnin Kebbi, Kebbi State, Nigeria", school_address),
-        Spacer(1, 1),
+        Spacer(1, 3),
         Paragraph("Educating the Girl Child for a Brighter Future", motto_style),
     ]
-    header = Table([[logo, school_details]], colWidths=[2.3 * cm, 16.1 * cm])
+    header = Table([[logo, school_details]], colWidths=[3.2 * cm, 14.8 * cm])
     header.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("ALIGN",  (0, 0), (0, 0),  "CENTER"),
         ("BACKGROUND", (0, 0), (-1, -1), WHITE),
         ("LINEABOVE",  (0, 0), (-1, 0),  0.8, SAGE),
         ("LINEBELOW",  (0, 0), (-1, -1), 0.8, GOLD),
-        ("LEFTPADDING",  (0, 0), (-1, -1), 5),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-        ("TOPPADDING",   (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING",(0, 0), (-1, -1), 4),
+        ("LEFTPADDING",  (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING",   (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING",(0, 0), (-1, -1), 8),
     ]))
-    story += [header, Spacer(1, 0.18 * cm)]
+    story += [header, Spacer(1, 0.35 * cm)]
 
     # ---------------- title ----------------
     story.append(panel(
         Paragraph("STUDENTS REPORT CARD", card_title),
-        pad_top=4, pad_bottom=4, border=GOLD,
+        pad_top=10, pad_bottom=10, border=GOLD,
     ))
-    story.append(Spacer(1, 0.18 * cm))
+    story.append(Spacer(1, 0.35 * cm))
 
     # ---------------- student info ----------------
     student = data["student"]
@@ -391,8 +333,8 @@ def _render_card_pdf(data: dict, request: Request | None = None):
 
     def info_cell(label, value):
         return Paragraph(
-            f'<font color="#7A8C82" size="6"><b>{label}</b></font><br/>'
-            f'<font color="#2E3A34" size="8">{value}</font>',
+            f'<font color="#7A8C82" size="7"><b>{label}</b></font><br/>'
+            f'<font color="#2E3A34" size="9.5">{value}</font>',
             info_value,
         )
 
@@ -411,29 +353,23 @@ def _render_card_pdf(data: dict, request: Request | None = None):
         ],
     ]
 
-    info_table = Table(info_rows, colWidths=[9.2 * cm, 9.2 * cm])
+    info_table = Table(info_rows, colWidths=[9 * cm, 9 * cm])
     info_table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), SAGE_TINT),
         ("BOX",       (0, 0), (-1, -1), 0.6, SAGE),
         ("INNERGRID", (0, 0), (-1, -1), 0.3, LINE),
         ("VALIGN",    (0, 0), (-1, -1), "MIDDLE"),
-        ("LEFTPADDING",  (0, 0), (-1, -1), 7),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
-        ("TOPPADDING",   (0, 0), (-1, -1), 2.5),
-        ("BOTTOMPADDING",(0, 0), (-1, -1), 2.5),
+        ("LEFTPADDING",  (0, 0), (-1, -1), 10),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+        ("TOPPADDING",   (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING",(0, 0), (-1, -1), 8),
     ]))
-    story += [info_table, Spacer(1, 0.18 * cm)]
+    story += [info_table, Spacer(1, 0.4 * cm)]
 
-    # ---------------- marks table (compressed for 15 rows) ----------------
+    # ---------------- marks table ----------------
     headers = ["SUBJECT", "ASSIGN. (10)", "1ST CA (10)", "2ND CA (10)", "EXAM  (70)", "TOTAL (100)", "GRADE", "REMARK"]
     rows = [[Paragraph(h, table_header) for h in headers]]
-
-    # Pad up to exactly 15 data rows so the layout is stable regardless of subject count
-    MAX_ROWS = 15
-    subjects = list(data.get("subjects", []))
-    blank_rows = MAX_ROWS - len(subjects)
-
-    for s in subjects:
+    for s in data.get("subjects", []):
         rows.append([
             Paragraph(safe(s.get("subject_name")), table_body),
             Paragraph(safe(s.get("assignment")), table_center),
@@ -444,30 +380,28 @@ def _render_card_pdf(data: dict, request: Request | None = None):
             Paragraph(f"<b>{safe(s.get('grade'))}</b>", table_center),
             Paragraph(safe(s.get("remark")), table_center),
         ])
-    for _ in range(max(0, blank_rows)):
-        rows.append([Paragraph("", table_body)] + [Paragraph("", table_center)] * 7)
 
     marks_table = Table(
         rows,
-        colWidths=[4.6 * cm, 1.7 * cm, 1.65 * cm, 1.65 * cm, 1.7 * cm, 1.75 * cm, 1.65 * cm, 1.9 * cm],
+        colWidths=[4.2 * cm, 1.7 * cm, 1.6 * cm, 1.6 * cm, 1.7 * cm, 1.7 * cm, 1.6 * cm, 1.9 * cm],
         repeatRows=1,
         hAlign="CENTER",
     )
     marks_table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), SAGE_PALE),
         ("TEXTCOLOR",  (0, 0), (-1, 0), SAGE_DEEP),
-        ("LINEBELOW",  (0, 0), (-1, 0), 0.9, SAGE),
-        ("LINEBELOW",  (0, 1), (-1, -1), 0.3, LINE),
+        ("LINEBELOW",  (0, 0), (-1, 0), 1.0, SAGE),
+        ("LINEBELOW",  (0, 1), (-1, -1), 0.35, LINE),
         ("BOX",        (0, 0), (-1, -1), 0.6, SAGE),
         ("BACKGROUND", (5, 1), (6, -1), GOLD_PALE),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("ALIGN",  (1, 0), (-1, -1), "CENTER"),
-        ("LEFTPADDING",  (0, 0), (-1, -1), 3),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
-        ("TOPPADDING",   (0, 0), (-1, -1), 1.2),
-        ("BOTTOMPADDING",(0, 0), (-1, -1), 1.2),
+        ("LEFTPADDING",  (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING",   (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING",(0, 0), (-1, -1), 6),
     ]))
-    story += [marks_table, Spacer(1, 0.18 * cm)]
+    story += [marks_table, Spacer(1, 0.4 * cm)]
 
     # ---------------- summary ----------------
     summary = data.get("summary", {})
@@ -481,27 +415,27 @@ def _render_card_pdf(data: dict, request: Request | None = None):
     ]
     summary_cells = [
         Paragraph(
-            f'<font color="#7A8C82" size="6"><b>{label}</b></font><br/>'
-            f'<font color="#2E3A34" size="10"><b>{safe(value)}</b></font>',
+            f'<font color="#7A8C82" size="7"><b>{label}</b></font><br/>'
+            f'<font color="#2E3A34" size="13"><b>{safe(value)}</b></font>',
             ParagraphStyle(
                 f"Sum_{i}",
                 fontName="Helvetica-Bold",
-                leading=12,
+                leading=16,
                 alignment=TA_CENTER,
             ),
         )
         for i, (label, value) in enumerate(summary_items)
     ]
-    summary_table = Table([summary_cells], colWidths=[3.07 * cm] * 6)
+    summary_table = Table([summary_cells], colWidths=[3.0 * cm] * 6)
     summary_table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), SAGE_TINT),
         ("INNERGRID",  (0, 0), (-1, -1), 0.4, LINE),
         ("BOX",        (0, 0), (-1, -1), 0.6, SAGE),
         ("VALIGN",     (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 3),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("TOPPADDING", (0, 0), (-1, -1), 10),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
     ]))
-    story += [summary_table, Spacer(1, 0.18 * cm)]
+    story += [summary_table, Spacer(1, 0.4 * cm)]
 
     # ---------------- remarks ----------------
     average_value = summary.get("average")
@@ -511,17 +445,15 @@ def _render_card_pdf(data: dict, request: Request | None = None):
     def remark_panel(title, text, bg, border, spine):
         content = [
             Paragraph(title, section_style),
-            Spacer(1, 2),
+            Spacer(1, 5),
             Paragraph(safe(text) if text else "______________________________", remark_text),
         ]
-        return panel(content, width=8.85, bg=bg, border=border, spine=spine,
-                     pad_top=3, pad_bottom=4, pad_lr=6)
+        return panel(content, width=8.7, bg=bg, border=border, spine=spine, pad_top=10, pad_bottom=14, pad_lr=10)
 
     teacher_panel = remark_panel("CLASS TEACHER'S REMARKS", teacher_remark, bg=GOLD_PALE, border=GOLD, spine=GOLD)
     principal_panel = remark_panel("PRINCIPAL'S REMARKS", principal_remark, bg=SAGE_TINT, border=SAGE, spine=SAGE_DEEP)
-
-    remarks_row = Table([[teacher_panel, "", principal_panel]],
-                        colWidths=[8.85 * cm, 0.7 * cm, 8.85 * cm])
+    
+    remarks_row = Table([[teacher_panel, "", principal_panel]], colWidths=[8.7 * cm, 0.6 * cm, 8.7 * cm])
     remarks_row.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LEFTPADDING",  (0, 0), (-1, -1), 0),
@@ -529,90 +461,33 @@ def _render_card_pdf(data: dict, request: Request | None = None):
         ("TOPPADDING",   (0, 0), (-1, -1), 0),
         ("BOTTOMPADDING",(0, 0), (-1, -1), 0),
     ]))
-    story += [remarks_row, Spacer(1, 0.18 * cm)]
+    story += [remarks_row, Spacer(1, 0.5 * cm)]
 
-    # ---------------- QR VERIFICATION (replaces signatures) ----------------
-    student_id = student.get("id")
-    session_id = data.get("session_id") or ""
-    class_id = data.get("class_id") or ""
-    if not session_id or not class_id:
-        # Fallback: encode non-secret identity fields
-        verify_payload = {
-            "student": student.get("admission_no") or student_id,
-            "session": data.get("session_name"),
-            "class": data.get("class_name"),
-        }
-        verify_token = json.dumps(verify_payload, separators=(",", ":"))
-    else:
-        verify_token = _make_verify_token(student_id, session_id, class_id)
-
-    base_url = ""
-    if request is not None:
-        base_url = str(request.base_url).rstrip("/")
-    verify_url = f"{base_url}/report-cards/verify/{verify_token}"
-
-    qr_img = _build_qr_image(verify_url, size_cm=2.0)
-
-    qr_block = [
-        Paragraph("SCAN TO VERIFY", section_style),
-        Spacer(1, 2),
-        qr_img,
-        Spacer(1, 1),
-        Paragraph(
-            'Scan the QR code to confirm this report card online.',
-            caption_style,
-        ),
-    ]
-
-    verify_url_display = Paragraph(
-        f'<font color="#7A8C82" size="5.5"><b>Verification URL:</b> '
-        f'{escape(verify_url[:110])}</font>',
-        ParagraphStyle("VerifyURL", fontName="Helvetica", fontSize=5.5,
-                       leading=7, alignment=0),
+    # ---------------- signatures ----------------
+    signatures = Table(
+        [[
+            Paragraph("____________________________<br/>CLASS TEACHER'S SIGNATURE", signature),
+            Paragraph("____________________________<br/>PRINCIPAL'S SIGNATURE / STAMP", signature),
+        ]],
+        colWidths=[9 * cm, 9 * cm],
     )
-
-    qr_cell = panel(qr_block, width=3.8, bg=SAGE_TINT, border=SAGE,
-                    spine=SAGE_DEEP, pad_top=4, pad_bottom=4, pad_lr=5)
-
-    seal_block = [
-        Paragraph("OFFICIAL SCHOOL SEAL", section_style),
-        Spacer(1, 4),
-        Paragraph(
-            '<font color="#A8C3B0" size="16"><b>★</b></font>',
-            ParagraphStyle("Seal", fontSize=16, alignment=TA_CENTER, leading=18),
-        ),
-        Spacer(1, 3),
-        verify_url_display,
-        Spacer(1, 2),
-        Paragraph(
-            f'<font color="#7A8C82" size="5.5">Issued: {escape(date_label)}</font>',
-            ParagraphStyle("Issued", fontName="Helvetica", fontSize=5.5,
-                           leading=7, alignment=0),
-        ),
-    ]
-    seal_cell = panel(seal_block, width=13.8, bg=GOLD_PALE, border=GOLD,
-                      pad_top=4, pad_bottom=4, pad_lr=6)
-
-    qr_row = Table([[qr_cell, "", seal_cell]],
-                   colWidths=[3.8 * cm, 0.7 * cm, 13.8 * cm])
-    qr_row.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("LEFTPADDING",  (0, 0), (-1, -1), 0),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-        ("TOPPADDING",   (0, 0), (-1, -1), 0),
-        ("BOTTOMPADDING",(0, 0), (-1, -1), 0),
+    signatures.setStyle(TableStyle([
+        ("ALIGN",  (0, 0), (-1, -1), "CENTER"),
+        ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
+        ("TOPPADDING",   (0, 0), (-1, -1), 12),
+        ("BOTTOMPADDING",(0, 0), (-1, -1), 8),
     ]))
-    story += [KeepTogether(qr_row), Spacer(1, 0.15 * cm)]
+    story += [signatures, Spacer(1, 0.35 * cm)]
 
     # ---------------- footer ----------------
     footer = Table(
         [[Paragraph("DISCIPLINE   ·   HARD WORK   ·   EXCELLENCE", footer_style)]],
-        colWidths=[18.4 * cm],
+        colWidths=[18 * cm],
     )
     footer.setStyle(TableStyle([
         ("LINEABOVE", (0, 0), (-1, 0), 0.8, GOLD),
-        ("TOPPADDING",   (0, 0), (-1, -1), 3),
-        ("BOTTOMPADDING",(0, 0), (-1, -1), 3),
+        ("TOPPADDING",   (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING",(0, 0), (-1, -1), 8),
     ]))
     story.append(footer)
 

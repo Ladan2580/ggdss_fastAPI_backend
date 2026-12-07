@@ -252,30 +252,30 @@ def _render_card_pdf(data: dict):
         author="Government Girls Day Secondary School",
     )
 
-    # ---------------- styles ----------------
+    # ---------------- styles (smaller fonts) ----------------
     def style(name, **kw):
-        base = dict(fontName="Helvetica", fontSize=9.5, leading=12, textColor=INK, alignment=0)
+        base = dict(fontName="Helvetica", fontSize=9, leading=11.5, textColor=INK, alignment=0)
         base.update(kw)
         return ParagraphStyle(name, **base)
 
-    school_title   = style("SchoolTitle", fontName="Helvetica-Bold", fontSize=15, leading=17, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=0.8)
-    school_address = style("SchoolAddress", fontSize=9, leading=11, textColor=MUTED, alignment=TA_CENTER)
-    motto_style    = style("Motto", fontName="Helvetica-Oblique", fontSize=9.5, leading=11.5, textColor=SAGE_DEEP, alignment=TA_CENTER)
-    card_title     = style("CardTitle", fontName="Helvetica-Bold", fontSize=14, leading=16, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=2)
-    section_style  = style("Section", fontName="Helvetica-Bold", fontSize=9, leading=11, textColor=SAGE_DEEP, charSpace=0.7)
-    info_value     = style("InfoValue", fontSize=10, leading=12.5)
-    table_header   = style("TableHeader", fontName="Helvetica-Bold", fontSize=8.5, leading=10.5, textColor=SAGE_DEEP, alignment=TA_CENTER)
-    table_body     = style("TableBody", fontSize=9.5, leading=11.5)
-    table_center   = style("TableCenter", fontSize=9.5, leading=11.5, alignment=TA_CENTER)
-    remark_text    = style("RemarkText", fontName="Helvetica-Oblique", fontSize=9, leading=11.5)
-    signature      = style("Signature", fontName="Helvetica-Bold", fontSize=9, leading=11, textColor=MUTED, alignment=TA_CENTER, charSpace=0.7)
-    footer_style   = style("Footer", fontName="Helvetica-Bold", fontSize=9, leading=11, textColor=MUTED, alignment=TA_CENTER, charSpace=1.6)
+    school_title   = style("SchoolTitle", fontName="Helvetica-Bold", fontSize=14, leading=16, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=0.8)
+    school_address = style("SchoolAddress", fontSize=8.5, leading=10.5, textColor=MUTED, alignment=TA_CENTER)
+    motto_style    = style("Motto", fontName="Helvetica-Oblique", fontSize=9, leading=11, textColor=SAGE_DEEP, alignment=TA_CENTER)
+    card_title     = style("CardTitle", fontName="Helvetica-Bold", fontSize=13, leading=15, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=2)
+    section_style  = style("Section", fontName="Helvetica-Bold", fontSize=8.5, leading=10.5, textColor=SAGE_DEEP, charSpace=0.7)
+    info_value     = style("InfoValue", fontSize=9.5, leading=12)
+    table_header   = style("TableHeader", fontName="Helvetica-Bold", fontSize=8, leading=10, textColor=SAGE_DEEP, alignment=TA_CENTER)
+    table_body     = style("TableBody", fontSize=9, leading=11)
+    table_center   = style("TableCenter", fontSize=9, leading=11, alignment=TA_CENTER)
+    remark_text    = style("RemarkText", fontName="Helvetica-Oblique", fontSize=8.5, leading=11)
+    signature      = style("Signature", fontName="Helvetica-Bold", fontSize=8.5, leading=10.5, textColor=MUTED, alignment=TA_CENTER, charSpace=0.7)
+    footer_style   = style("Footer", fontName="Helvetica-Bold", fontSize=8.5, leading=10.5, textColor=MUTED, alignment=TA_CENTER, charSpace=1.6)
 
     def safe(value):
         return escape(str(value)) if value not in (None, "") else "—"
 
     def panel(flowables, width_cm=18.4, bg=WHITE, border=SAGE,
-              pad_top=5, pad_bottom=5, pad_lr=8, spine=None):
+              pad_top=4, pad_bottom=4, pad_lr=7, spine=None):
         t = Table([[flowables]], colWidths=[width_cm * cm])
         rules = [
             ("BACKGROUND", (0, 0), (-1, -1), bg),
@@ -292,7 +292,6 @@ def _render_card_pdf(data: dict):
         return t
 
     def _height_of(flowable, avail_w):
-        """Measure the wrapped height of a flowable in points."""
         try:
             _, h = flowable.wrap(avail_w, USABLE_H)
             return h
@@ -309,7 +308,7 @@ def _render_card_pdf(data: dict):
     logo_path = assets_dir / "school_logo.jpeg"
     logo = ""
     if logo_path.exists():
-        logo = RLImage(str(logo_path), width=2.0 * cm, height=2.0 * cm, kind="proportional")
+        logo = RLImage(str(logo_path), width=1.9 * cm, height=1.9 * cm, kind="proportional")
 
     school_details = [
         Paragraph("GOVERNMENT GIRLS DAY SECONDARY SCHOOL TUDUN WADA", school_title),
@@ -317,23 +316,23 @@ def _render_card_pdf(data: dict):
         Spacer(1, 2),
         Paragraph("Motto: The Key to Serenity and Ease", motto_style),
     ]
-    header = Table([[logo, school_details]], colWidths=[2.5 * cm, 15.9 * cm])
+    header = Table([[logo, school_details]], colWidths=[2.4 * cm, 16.0 * cm])
     header.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("ALIGN",  (0, 0), (0, 0),  "CENTER"),
         ("BACKGROUND", (0, 0), (-1, -1), WHITE),
         ("LINEABOVE",  (0, 0), (-1, 0),  1.0, SAGE),
         ("LINEBELOW",  (0, 0), (-1, -1), 1.0, GOLD),
-        ("LEFTPADDING",  (0, 0), (-1, -1), 6),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-        ("TOPPADDING",   (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING",(0, 0), (-1, -1), 5),
+        ("LEFTPADDING",  (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING",   (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING",(0, 0), (-1, -1), 4),
     ]))
 
     # -------- title --------
     title_block = panel(
         Paragraph("STUDENTS REPORT CARD", card_title),
-        pad_top=5, pad_bottom=5, border=GOLD,
+        pad_top=4, pad_bottom=4, border=GOLD,
     )
 
     # -------- student info --------
@@ -343,8 +342,8 @@ def _render_card_pdf(data: dict):
 
     def info_cell(label, value):
         return Paragraph(
-            f'<font color="#7A8C82" size="8"><b>{label}</b></font><br/>'
-            f'<font color="#2E3A34" size="9.5">{value}</font>',
+            f'<font color="#7A8C82" size="7.5"><b>{label}</b></font><br/>'
+            f'<font color="#2E3A34" size="9">{value}</font>',
             info_value,
         )
 
@@ -368,10 +367,10 @@ def _render_card_pdf(data: dict):
         ("BOX",       (0, 0), (-1, -1), 0.6, SAGE),
         ("INNERGRID", (0, 0), (-1, -1), 0.3, LINE),
         ("VALIGN",    (0, 0), (-1, -1), "MIDDLE"),
-        ("LEFTPADDING",  (0, 0), (-1, -1), 8),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-        ("TOPPADDING",   (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING",(0, 0), (-1, -1), 4),
+        ("LEFTPADDING",  (0, 0), (-1, -1), 7),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+        ("TOPPADDING",   (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING",(0, 0), (-1, -1), 3),
     ]))
 
     # -------- summary --------
@@ -386,12 +385,12 @@ def _render_card_pdf(data: dict):
     ]
     summary_cells = [
         Paragraph(
-            f'<font color="#7A8C82" size="8"><b>{label}</b></font><br/>'
-            f'<font color="#2E3A34" size="13"><b>{safe(value)}</b></font>',
+            f'<font color="#7A8C82" size="7.5"><b>{label}</b></font><br/>'
+            f'<font color="#2E3A34" size="12"><b>{safe(value)}</b></font>',
             ParagraphStyle(
                 f"Sum_{i}",
                 fontName="Helvetica-Bold",
-                leading=15,
+                leading=14,
                 alignment=TA_CENTER,
             ),
         )
@@ -403,8 +402,8 @@ def _render_card_pdf(data: dict):
         ("INNERGRID",  (0, 0), (-1, -1), 0.4, LINE),
         ("BOX",        (0, 0), (-1, -1), 0.6, SAGE),
         ("VALIGN",     (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
     ]))
 
     # -------- remarks --------
@@ -415,11 +414,11 @@ def _render_card_pdf(data: dict):
     def remark_panel(title, text, bg, border, spine):
         content = [
             Paragraph(title, section_style),
-            Spacer(1, 3),
+            Spacer(1, 2),
             Paragraph(safe(text) if text else "______________________________", remark_text),
         ]
         return panel(content, width_cm=8.85, bg=bg, border=border, spine=spine,
-                     pad_top=5, pad_bottom=6, pad_lr=7)
+                     pad_top=4, pad_bottom=5, pad_lr=6)
 
     teacher_panel = remark_panel("CLASS TEACHER'S REMARKS", teacher_remark, bg=GOLD_PALE, border=GOLD, spine=GOLD)
     principal_panel = remark_panel("PRINCIPAL'S REMARKS", principal_remark, bg=SAGE_TINT, border=SAGE, spine=SAGE_DEEP)
@@ -434,7 +433,7 @@ def _render_card_pdf(data: dict):
         ("BOTTOMPADDING",(0, 0), (-1, -1), 0),
     ]))
 
-    # -------- principal signature --------
+    # -------- principal signature (bigger now) --------
     sig_path = assets_dir / "sig.png"
     principal_sig_img = None
     if sig_path.exists():
@@ -443,13 +442,13 @@ def _render_card_pdf(data: dict):
             with PILImage.open(sig_path) as im:
                 w_px, h_px = im.size
             ratio = (w_px / h_px) if h_px else 3.0
-            target_h = 1.1 * cm
-            target_w = min(target_h * ratio, 5.0 * cm)
+            target_h = 1.8 * cm                # <-- bigger than before (was 1.1)
+            target_w = min(target_h * ratio, 7.0 * cm)  # <-- wider cap (was 5.0)
             principal_sig_img = RLImage(
                 str(sig_path), width=target_w, height=target_h, kind="proportional"
             )
         except Exception:
-            principal_sig_img = RLImage(str(sig_path), width=4.2 * cm, height=1.1 * cm, kind="proportional")
+            principal_sig_img = RLImage(str(sig_path), width=6.0 * cm, height=1.8 * cm, kind="proportional")
 
     sig_content = []
     if principal_sig_img:
@@ -475,14 +474,14 @@ def _render_card_pdf(data: dict):
     )
     footer.setStyle(TableStyle([
         ("LINEABOVE", (0, 0), (-1, 0), 1.0, GOLD),
-        ("TOPPADDING",   (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING",(0, 0), (-1, -1), 4),
+        ("TOPPADDING",   (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING",(0, 0), (-1, -1), 3),
     ]))
 
     # ============================================================
     # MEASURE EVERYTHING EXCEPT THE MARKS TABLE
     # ============================================================
-    spacer_pt = 0.18 * cm
+    spacer_pt = 0.16 * cm
     num_spacers = 7
     fixed_blocks = [
         header,
@@ -496,7 +495,6 @@ def _render_card_pdf(data: dict):
     measured_h = sum(_height_of(f, USABLE_W) for f in fixed_blocks) + (num_spacers * spacer_pt)
     available_for_marks = USABLE_H - measured_h
 
-    # Guarantee at least enough room for the marks table
     MIN_MARKS_H = 6.5 * cm
     if available_for_marks < MIN_MARKS_H:
         available_for_marks = MIN_MARKS_H
@@ -507,15 +505,15 @@ def _render_card_pdf(data: dict):
     subjects = list(data.get("subjects", []))
     n_data_rows = max(1, len(subjects))
 
-    HEADER_ROW_H = 16            # header row target (pt)
-    body_leading = 11.5          # must match table_body/table_center leading
-    min_row_h    = 12            # minimum for 15 subjects
-    max_row_h    = 34            # maximum for small classes
+    HEADER_ROW_H = 15
+    body_leading = 11            # must match table_body/table_center leading
+    min_row_h    = 11.5
+    max_row_h    = 32
 
-    rows_space = available_for_marks - HEADER_ROW_H - 6  # 6pt for borders/gaps
+    rows_space = available_for_marks - HEADER_ROW_H - 6
     per_row_h = rows_space / n_data_rows
     per_row_h = max(min_row_h, min(per_row_h, max_row_h))
-    pad_v = max(1.5, (per_row_h - body_leading) / 2)
+    pad_v = max(1.2, (per_row_h - body_leading) / 2)
 
     headers = ["SUBJECT", "ASSIGN. (10)", "1ST CA (10)", "2ND CA (10)", "EXAM  (70)", "TOTAL (100)", "GRADE", "REMARK"]
     rows = [[Paragraph(h, table_header) for h in headers]]

@@ -252,7 +252,7 @@ def _render_card_pdf(data: dict):
         author="Government Girls Day Secondary School",
     )
 
-    # ---------------- styles (smaller fonts) ----------------
+    # ---------------- styles ----------------
     def style(name, **kw):
         base = dict(fontName="Helvetica", fontSize=9, leading=11.5, textColor=INK, alignment=0)
         base.update(kw)
@@ -433,7 +433,7 @@ def _render_card_pdf(data: dict):
         ("BOTTOMPADDING",(0, 0), (-1, -1), 0),
     ]))
 
-    # -------- principal signature (bigger now) --------
+    # -------- principal signature --------
     sig_path = assets_dir / "sig.png"
     principal_sig_img = None
     if sig_path.exists():
@@ -442,8 +442,8 @@ def _render_card_pdf(data: dict):
             with PILImage.open(sig_path) as im:
                 w_px, h_px = im.size
             ratio = (w_px / h_px) if h_px else 3.0
-            target_h = 1.8 * cm                # <-- bigger than before (was 1.1)
-            target_w = min(target_h * ratio, 7.0 * cm)  # <-- wider cap (was 5.0)
+            target_h = 1.8 * cm
+            target_w = min(target_h * ratio, 7.0 * cm)
             principal_sig_img = RLImage(
                 str(sig_path), width=target_w, height=target_h, kind="proportional"
             )
@@ -501,19 +501,20 @@ def _render_card_pdf(data: dict):
 
     # ============================================================
     # BUILD THE MARKS TABLE WITH COMPUTED ROW PADDING
+    # (tighter than before so subject rows sit closer together)
     # ============================================================
     subjects = list(data.get("subjects", []))
     n_data_rows = max(1, len(subjects))
 
-    HEADER_ROW_H = 15
+    HEADER_ROW_H = 14            # header row target (pt)   [was 15]
     body_leading = 11            # must match table_body/table_center leading
-    min_row_h    = 11.5
-    max_row_h    = 32
+    min_row_h    = 10.0          # minimum row height       [was 11.5]
+    max_row_h    = 26.0          # maximum row height       [was 32]
 
     rows_space = available_for_marks - HEADER_ROW_H - 6
     per_row_h = rows_space / n_data_rows
     per_row_h = max(min_row_h, min(per_row_h, max_row_h))
-    pad_v = max(1.2, (per_row_h - body_leading) / 2)
+    pad_v = max(0.8, (per_row_h - body_leading) / 2)   # floor dropped to 0.8
 
     headers = ["SUBJECT", "ASSIGN. (10)", "1ST CA (10)", "2ND CA (10)", "EXAM  (70)", "TOTAL (100)", "GRADE", "REMARK"]
     rows = [[Paragraph(h, table_header) for h in headers]]
@@ -545,12 +546,12 @@ def _render_card_pdf(data: dict):
         ("BACKGROUND", (5, 1), (6, -1), GOLD_PALE),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("ALIGN",  (1, 0), (-1, -1), "CENTER"),
-        ("LEFTPADDING",  (0, 0), (-1, -1), 4),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING",  (0, 0), (-1, -1), 3),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
         ("TOPPADDING",   (0, 1), (-1, -1), pad_v),
         ("BOTTOMPADDING",(0, 1), (-1, -1), pad_v),
-        ("TOPPADDING",   (0, 0), (-1, 0), 4),
-        ("BOTTOMPADDING",(0, 0), (-1, 0), 4),
+        ("TOPPADDING",   (0, 0), (-1, 0), 3),
+        ("BOTTOMPADDING",(0, 0), (-1, 0), 3),
     ]))
 
     # ============================================================

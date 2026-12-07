@@ -1,3 +1,188 @@
+from fastapi import APIRouter, Depends, HTTPException, Response
+from datetime import datetime, timezone
+from io import BytesIO
+import os
+import sys
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import cm
+from reportlab.platypus import (
+    SimpleDocTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+    Image as RLImage,
+)
+
+from ..database import db
+from ..dependencies import require_roles
+from ..helpers import oid, grade_for
+from .results import get_grading
+
+router = APIRouter(prefix="/report-cards", tags=["report-cards"])
+ALLOWED = ("super_admin", "school_admin", "teacher")
+
+
+# ============================================================
+# DATA BUILDING
+# ============================================================
+async def _build_card(
+    session_id: str,
+    class_id: str,
+    student_id: str,
+):
+    student = await db.students.find_one({"_id": oid(student_id)})
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    session = await db.sessions.find_one({"_id": oid(session_id)})
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    cls = await db.classes.find_one({"_id": oid(class_id)})
+    if not cls:
+        raise HTTPException(status_code=404, detail="Class not found")
+
+    rules = await get_grading()
+    flt = {
+        "session_id": oid(session_id),
+        "class_id": oid(class_id),
+        "student_id": oid(student_id),
+        "status": "published",
+    }
+    subject_results = await db.subject_results.find(flt).to_list(200)
+    subject_map = {
+        str(s["_id"]): s["name"]
+        for s in await db.subjects.find({}).to_list(500)
+    }
+
+    subjects_out = []
+    total = 0
+    passed = 0
+    failed = 0
+    for r in subject_results:
+        complete = None not in (
+            r.get("assignment"),
+            r.get("first_ca"),
+            r.get("second_ca"),
+            r.get("exam"),
+        )
+        t = (
+            r["assignment"] + r["first_ca"] + r["second_ca"] + r["exam"]
+            if complete
+            else None
+        )
+        grade, remark = grade_for(t, rules) if t is not None else (None, None)
+        if t is not None:
+            total += t
+            if t >= 40:
+                passed += 1
+            else:
+                failed += 1
+        subjects_out.append({
+            "subject_id": str(r["subject_id"]),
+            "subject_name": subject_map.get(str(r["subject_id"]), ""),
+            "assignment": r.get("assignment"),
+            "first_ca": r.get("first_ca"),
+            "second_ca": r.get("second_ca"),
+            "exam": r.get("exam"),
+            "total": t,
+            "grade": grade,
+            "remark": remark,
+        })
+
+    offered = passed + failed
+    average = round(total / offered, 2) if offered else 0
+
+    # ---- Position & Class Size Calculation ----
+    pos = None
+    class_size = 0
+
+    try:
+        all_results = await db.subject_results.find({
+            "session_id": oid(session_id),
+            "class_id": oid(class_id),
+            "status": "published",
+        }).to_list(10000)
+
+        student_totals = {}
+        for r in all_results:
+            s_id = str(r["student_id"])
+            if s_id not in student_totals:
+                student_totals[s_id] = 0
+
+            if None not in (r.get("assignment"), r.get("first_ca"), r.get("second_ca"), r.get("exam")):
+                student_totals[s_id] += (
+                    r["assignment"] + r["first_ca"] + r["second_ca"] + r["exam"]
+                )
+
+        sorted_totals = sorted(student_totals.items(), key=lambda x: x[1], reverse=True)
+        class_size = len(sorted_totals)
+
+        for index, (s_id, _) in enumerate(sorted_totals):
+            if s_id == student_id:
+                pos = index + 1
+                break
+
+    except Exception as exc:
+        if os.environ.get("REPORT_CARD_DEBUG"):
+            print(f"[_build_card] manual position error: {exc}", file=sys.stderr)
+
+    return {
+        "student": {
+            "id": str(student["_id"]),
+            "full_name": student.get("full_name"),
+            "admission_no": student.get("admission_no"),
+            "gender": student.get("gender"),
+        },
+        "session_name": session["name"],
+        "term": session["term"],
+        "class_name": cls["name"],
+        "subjects": subjects_out,
+        "summary": {
+            "total_score": total,
+            "average": average,
+            "position": pos,
+            "class_size": class_size,
+            "passed": passed,
+            "failed": failed,
+        },
+        "comments": {"class_teacher": "", "principal": ""},
+        "attendance": None,
+        "issued_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+# ============================================================
+# ROUTES
+# ============================================================
+@router.get("")
+async def get_report_card(
+    session_id: str,
+    class_id: str,
+    student_id: str,
+    _=Depends(require_roles(*ALLOWED)),
+):
+    return await _build_card(session_id, class_id, student_id)
+
+
+@router.get("/pdf")
+async def get_report_card_pdf(
+    session_id: str,
+    class_id: str,
+    student_id: str,
+    _=Depends(require_roles(*ALLOWED)),
+):
+    data = await _build_card(session_id, class_id, student_id)
+    return _render_card_pdf(data)
+
+
 # ============================================================
 # PDF RENDERER  (single A4 page, up to 15 subjects, page-filling)
 # ============================================================
@@ -120,8 +305,6 @@ def _render_card_pdf(data: dict):
     # ============================================================
     # BUILD EVERY NON-MARKS FLOWABLE FIRST, then measure
     # ============================================================
-    story = []
-
     # -------- header --------
     logo_path = assets_dir / "school_logo.jpeg"
     logo = ""
@@ -251,7 +434,7 @@ def _render_card_pdf(data: dict):
         ("BOTTOMPADDING",(0, 0), (-1, -1), 0),
     ]))
 
-    # -------- principal signature (measure space needs) --------
+    # -------- principal signature --------
     sig_path = assets_dir / "sig.png"
     principal_sig_img = None
     if sig_path.exists():
@@ -299,21 +482,22 @@ def _render_card_pdf(data: dict):
     # ============================================================
     # MEASURE EVERYTHING EXCEPT THE MARKS TABLE
     # ============================================================
-    spacers = 7 * 0.20 * cm  # spacers between blocks, in points
+    spacer_pt = 0.18 * cm
+    num_spacers = 7
     fixed_blocks = [
-        header,          # header
-        title_block,     # title panel
-        info_table,      # info grid
-        summary_table,   # summary strip
-        remarks_row,     # two remark panels
-        sig_table,       # principal signature
-        footer,          # footer banner
+        header,
+        title_block,
+        info_table,
+        summary_table,
+        remarks_row,
+        sig_table,
+        footer,
     ]
-    measured_h = sum(_height_of(f, USABLE_W) for f in fixed_blocks) + spacers
+    measured_h = sum(_height_of(f, USABLE_W) for f in fixed_blocks) + (num_spacers * spacer_pt)
     available_for_marks = USABLE_H - measured_h
 
-    # Guarantee at least enough room for the marks table; if not, shrink fonts a touch
-    MIN_MARKS_H = 6.0 * cm
+    # Guarantee at least enough room for the marks table
+    MIN_MARKS_H = 6.5 * cm
     if available_for_marks < MIN_MARKS_H:
         available_for_marks = MIN_MARKS_H
 
@@ -326,9 +510,8 @@ def _render_card_pdf(data: dict):
     HEADER_ROW_H = 16            # header row target (pt)
     body_leading = 11.5          # must match table_body/table_center leading
     min_row_h    = 12            # minimum for 15 subjects
-    max_row_h    = 34            # maximum for small classes (prevents absurd stretch)
+    max_row_h    = 34            # maximum for small classes
 
-    # available_for_marks is in points; subtract header row and borders
     rows_space = available_for_marks - HEADER_ROW_H - 6  # 6pt for borders/gaps
     per_row_h = rows_space / n_data_rows
     per_row_h = max(min_row_h, min(per_row_h, max_row_h))
@@ -373,26 +556,39 @@ def _render_card_pdf(data: dict):
     ]))
 
     # ============================================================
-    # ASSEMBLE THE STORY (identical to measured blocks + marks in middle)
+    # ASSEMBLE THE STORY
     # ============================================================
     story = [
         header,
-        Spacer(1, 0.20 * cm),
+        Spacer(1, spacer_pt),
         title_block,
-        Spacer(1, 0.20 * cm),
+        Spacer(1, spacer_pt),
         info_table,
-        Spacer(1, 0.20 * cm),
+        Spacer(1, spacer_pt),
         marks_table,
-        Spacer(1, 0.20 * cm),
+        Spacer(1, spacer_pt),
         summary_table,
-        Spacer(1, 0.20 * cm),
+        Spacer(1, spacer_pt),
         remarks_row,
-        Spacer(1, 0.20 * cm),
+        Spacer(1, spacer_pt),
         sig_table,
-        Spacer(1, 0.20 * cm),
+        Spacer(1, spacer_pt),
         footer,
     ]
 
     # ---------------- build ----------------
     doc.build(story)
     return _stream_pdf(buf, "report_card.pdf")
+
+
+def _stream_pdf(buf, filename):
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0"
+        },
+    )

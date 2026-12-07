@@ -185,10 +185,10 @@ async def get_report_card_pdf(
 
 
 # ============================================================
-# PDF RENDERER  (single A4 page, up to 15 subjects)
+# PDF RENDERER  (single A4 page, up to 15 subjects, page-filling)
 # ============================================================
 def _render_card_pdf(data: dict):
-    """Render a student report card as a single-page A4 PDF."""
+    """Render a student report card as a single-page A4 PDF that fills the page."""
 
     # ---------------- palette ----------------
     INK       = colors.HexColor("#2E3A34")
@@ -201,6 +201,12 @@ def _render_card_pdf(data: dict):
     GOLD_PALE = colors.HexColor("#FBF6EA")
     LINE      = colors.HexColor("#DCE5DE")
     WHITE     = colors.white
+
+    # ---------------- page geometry ----------------
+    PAGE_W, PAGE_H = A4
+    MARGIN_LR = 0.8 * cm
+    MARGIN_TB = 0.5 * cm
+    USABLE_H = PAGE_H - 2 * MARGIN_TB  # ~28.6 cm
 
     # ---------------- auto-remark ----------------
     _REMARK_BANDS = [
@@ -233,44 +239,44 @@ def _render_card_pdf(data: dict):
             return str(supplied)
         return datetime.now().strftime("%d %B %Y")
 
-    # ---------------- document (compact margins) ----------------
+    # ---------------- document ----------------
     buf = BytesIO()
     doc = SimpleDocTemplate(
         buf,
         pagesize=A4,
-        rightMargin=0.8 * cm,
-        leftMargin=0.8 * cm,
-        topMargin=0.4 * cm,
-        bottomMargin=0.4 * cm,
+        rightMargin=MARGIN_LR,
+        leftMargin=MARGIN_LR,
+        topMargin=MARGIN_TB,
+        bottomMargin=MARGIN_TB,
         title="Student Report Card",
         author="Government Girls Day Secondary School",
     )
     story = []
 
-    # ---------------- styles (larger fonts) ----------------
+    # ---------------- styles (large fonts) ----------------
     def style(name, **kw):
-        base = dict(fontName="Helvetica", fontSize=9, leading=11, textColor=INK, alignment=0)
+        base = dict(fontName="Helvetica", fontSize=9.5, leading=12, textColor=INK, alignment=0)
         base.update(kw)
         return ParagraphStyle(name, **base)
 
-    school_title   = style("SchoolTitle", fontName="Helvetica-Bold", fontSize=14, leading=16, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=0.6)
-    school_address = style("SchoolAddress", fontSize=8.5, leading=10, textColor=MUTED, alignment=TA_CENTER)
-    motto_style    = style("Motto", fontName="Helvetica-Oblique", fontSize=9, leading=11, textColor=SAGE_DEEP, alignment=TA_CENTER)
-    card_title     = style("CardTitle", fontName="Helvetica-Bold", fontSize=13, leading=15, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=1.8)
-    section_style  = style("Section", fontName="Helvetica-Bold", fontSize=8.5, leading=10, textColor=SAGE_DEEP, charSpace=0.6)
-    info_value     = style("InfoValue", fontSize=9.5, leading=11.5)
-    table_header   = style("TableHeader", fontName="Helvetica-Bold", fontSize=7.5, leading=9, textColor=SAGE_DEEP, alignment=TA_CENTER)
-    table_body     = style("TableBody", fontSize=8.5, leading=10)
-    table_center   = style("TableCenter", fontSize=8.5, leading=10, alignment=TA_CENTER)
-    remark_text    = style("RemarkText", fontName="Helvetica-Oblique", fontSize=8.5, leading=10.5)
-    signature      = style("Signature", fontName="Helvetica-Bold", fontSize=8.5, leading=10, textColor=MUTED, alignment=TA_CENTER, charSpace=0.6)
-    footer_style   = style("Footer", fontName="Helvetica-Bold", fontSize=8.5, leading=10, textColor=MUTED, alignment=TA_CENTER, charSpace=1.8)
+    school_title   = style("SchoolTitle", fontName="Helvetica-Bold", fontSize=16, leading=18, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=0.8)
+    school_address = style("SchoolAddress", fontSize=9.5, leading=11.5, textColor=MUTED, alignment=TA_CENTER)
+    motto_style    = style("Motto", fontName="Helvetica-Oblique", fontSize=10, leading=12, textColor=SAGE_DEEP, alignment=TA_CENTER)
+    card_title     = style("CardTitle", fontName="Helvetica-Bold", fontSize=15, leading=17, textColor=SAGE_DEEP, alignment=TA_CENTER, charSpace=2.2)
+    section_style  = style("Section", fontName="Helvetica-Bold", fontSize=9.5, leading=11.5, textColor=SAGE_DEEP, charSpace=0.7)
+    info_value     = style("InfoValue", fontSize=10.5, leading=13)
+    table_header   = style("TableHeader", fontName="Helvetica-Bold", fontSize=8.5, leading=10.5, textColor=SAGE_DEEP, alignment=TA_CENTER)
+    table_body     = style("TableBody", fontSize=9.5, leading=11.5)
+    table_center   = style("TableCenter", fontSize=9.5, leading=11.5, alignment=TA_CENTER)
+    remark_text    = style("RemarkText", fontName="Helvetica-Oblique", fontSize=9.5, leading=12)
+    signature      = style("Signature", fontName="Helvetica-Bold", fontSize=9.5, leading=11.5, textColor=MUTED, alignment=TA_CENTER, charSpace=0.7)
+    footer_style   = style("Footer", fontName="Helvetica-Bold", fontSize=9.5, leading=11.5, textColor=MUTED, alignment=TA_CENTER, charSpace=2)
 
     def safe(value):
         return escape(str(value)) if value not in (None, "") else "—"
 
     def panel(flowables, width=18.4, bg=WHITE, border=SAGE,
-              pad_top=4, pad_bottom=4, pad_lr=6, spine=None):
+              pad_top=5, pad_bottom=5, pad_lr=8, spine=None):
         t = Table([[flowables]], colWidths=[width * cm])
         rules = [
             ("BACKGROUND", (0, 0), (-1, -1), bg),
@@ -293,34 +299,34 @@ def _render_card_pdf(data: dict):
     logo_path = assets_dir / "school_logo.jpeg"
     logo = ""
     if logo_path.exists():
-        logo = RLImage(str(logo_path), width=1.9 * cm, height=1.9 * cm, kind="proportional")
+        logo = RLImage(str(logo_path), width=2.2 * cm, height=2.2 * cm, kind="proportional")
 
     school_details = [
         Paragraph("GOVERNMENT GIRLS DAY SECONDARY SCHOOL TUDUN WADA", school_title),
         Paragraph("No.2 Murtala Muhammed Road, Behind Central Mosque Birnin Kebbi", school_address),
-        Spacer(1, 1),
+        Spacer(1, 2),
         Paragraph("Motto: The Key to Serenity and Ease", motto_style),
     ]
-    header = Table([[logo, school_details]], colWidths=[2.4 * cm, 16.0 * cm])
+    header = Table([[logo, school_details]], colWidths=[2.7 * cm, 15.7 * cm])
     header.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("ALIGN",  (0, 0), (0, 0),  "CENTER"),
         ("BACKGROUND", (0, 0), (-1, -1), WHITE),
-        ("LINEABOVE",  (0, 0), (-1, 0),  0.8, SAGE),
-        ("LINEBELOW",  (0, 0), (-1, -1), 0.8, GOLD),
-        ("LEFTPADDING",  (0, 0), (-1, -1), 5),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-        ("TOPPADDING",   (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING",(0, 0), (-1, -1), 4),
+        ("LINEABOVE",  (0, 0), (-1, 0),  1.0, SAGE),
+        ("LINEBELOW",  (0, 0), (-1, -1), 1.0, GOLD),
+        ("LEFTPADDING",  (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ("TOPPADDING",   (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING",(0, 0), (-1, -1), 6),
     ]))
-    story += [header, Spacer(1, 0.18 * cm)]
+    story += [header, Spacer(1, 0.25 * cm)]
 
     # ---------------- title ----------------
     story.append(panel(
         Paragraph("STUDENTS REPORT CARD", card_title),
-        pad_top=4, pad_bottom=4, border=GOLD,
+        pad_top=6, pad_bottom=6, border=GOLD,
     ))
-    story.append(Spacer(1, 0.18 * cm))
+    story.append(Spacer(1, 0.25 * cm))
 
     # ---------------- student info ----------------
     student = data["student"]
@@ -329,8 +335,8 @@ def _render_card_pdf(data: dict):
 
     def info_cell(label, value):
         return Paragraph(
-            f'<font color="#7A8C82" size="7"><b>{label}</b></font><br/>'
-            f'<font color="#2E3A34" size="9">{value}</font>',
+            f'<font color="#7A8C82" size="8"><b>{label}</b></font><br/>'
+            f'<font color="#2E3A34" size="10">{value}</font>',
             info_value,
         )
 
@@ -355,21 +361,53 @@ def _render_card_pdf(data: dict):
         ("BOX",       (0, 0), (-1, -1), 0.6, SAGE),
         ("INNERGRID", (0, 0), (-1, -1), 0.3, LINE),
         ("VALIGN",    (0, 0), (-1, -1), "MIDDLE"),
-        ("LEFTPADDING",  (0, 0), (-1, -1), 7),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
-        ("TOPPADDING",   (0, 0), (-1, -1), 3),
-        ("BOTTOMPADDING",(0, 0), (-1, -1), 3),
+        ("LEFTPADDING",  (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING",   (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING",(0, 0), (-1, -1), 5),
     ]))
-    story += [info_table, Spacer(1, 0.18 * cm)]
+    story += [info_table, Spacer(1, 0.25 * cm)]
 
-    # ---------------- marks table ----------------
-    # Renders exactly the number of subjects the student has (no blank padding).
-    # Tighter row padding (1.0 pt) + compact leading keeps up to 15 subjects on one A4 page
-    # even with the larger 8.5 pt body font.
+    # ---------------- marks table (dynamic row height) ----------------
+    # We compute how much vertical space is left for the marks table after all
+    # other sections and distribute it evenly across the subject rows. This
+    # fills the page for small classes (8-10 subjects) while still fitting
+    # up to 15 subjects on one page.
+    subjects = list(data.get("subjects", []))
+    n_rows = max(1, len(subjects))
+
+    # Fixed sections' approximate heights (in points), measured at current styles
+    HEADER_BLOCK_PT  = 70     # header table + logo + spacer
+    TITLE_BLOCK_PT   = 34     # title panel + spacer
+    INFO_BLOCK_PT    = 78     # info table + spacer
+    SUMMARY_BLOCK_PT = 52     # summary table + spacer
+    REMARK_BLOCK_PT  = 66     # two remark panels + spacer
+    SIG_BLOCK_PT     = 52     # principal signature + spacer
+    FOOTER_BLOCK_PT  = 28     # footer
+    GAP_PT           = 12     # tolerance for spacer variance
+
+    fixed_total = (
+        HEADER_BLOCK_PT + TITLE_BLOCK_PT + INFO_BLOCK_PT +
+        SUMMARY_BLOCK_PT + REMARK_BLOCK_PT + SIG_BLOCK_PT +
+        FOOTER_BLOCK_PT + GAP_PT
+    )
+    available_for_marks = USABLE_H - fixed_total
+
+    # header row height (a bit taller than body rows)
+    HEADER_ROW_H = 18
+    rows_avail = available_for_marks - HEADER_ROW_H
+    # target per-row height; cap so huge whitespace doesn't appear for tiny classes
+    per_row_h = rows_avail / n_rows
+    per_row_h = max(14, min(per_row_h, 40))
+
+    # Convert target row height to cell padding (padding = (H - font leading) / 2)
+    body_leading = 11.5
+    pad_v = max(2.0, (per_row_h - body_leading) / 2)
+
     headers = ["SUBJECT", "ASSIGN. (10)", "1ST CA (10)", "2ND CA (10)", "EXAM  (70)", "TOTAL (100)", "GRADE", "REMARK"]
     rows = [[Paragraph(h, table_header) for h in headers]]
 
-    for s in data.get("subjects", []):
+    for s in subjects:
         rows.append([
             Paragraph(safe(s.get("subject_name")), table_body),
             Paragraph(safe(s.get("assignment")), table_center),
@@ -390,18 +428,21 @@ def _render_card_pdf(data: dict):
     marks_table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), SAGE_PALE),
         ("TEXTCOLOR",  (0, 0), (-1, 0), SAGE_DEEP),
-        ("LINEBELOW",  (0, 0), (-1, 0), 0.9, SAGE),
-        ("LINEBELOW",  (0, 1), (-1, -1), 0.3, LINE),
+        ("LINEBELOW",  (0, 0), (-1, 0), 1.0, SAGE),
+        ("LINEBELOW",  (0, 1), (-1, -1), 0.35, LINE),
         ("BOX",        (0, 0), (-1, -1), 0.6, SAGE),
         ("BACKGROUND", (5, 1), (6, -1), GOLD_PALE),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("ALIGN",  (1, 0), (-1, -1), "CENTER"),
-        ("LEFTPADDING",  (0, 0), (-1, -1), 3),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
-        ("TOPPADDING",   (0, 0), (-1, -1), 1.0),
-        ("BOTTOMPADDING",(0, 0), (-1, -1), 1.0),
+        ("LEFTPADDING",  (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING",   (0, 0), (-1, -1), pad_v),
+        ("BOTTOMPADDING",(0, 0), (-1, -1), pad_v),
+        # header row: a bit taller
+        ("TOPPADDING",   (0, 0), (-1, 0), 5),
+        ("BOTTOMPADDING",(0, 0), (-1, 0), 5),
     ]))
-    story += [marks_table, Spacer(1, 0.18 * cm)]
+    story += [marks_table, Spacer(1, 0.25 * cm)]
 
     # ---------------- summary ----------------
     summary = data.get("summary", {})
@@ -415,12 +456,12 @@ def _render_card_pdf(data: dict):
     ]
     summary_cells = [
         Paragraph(
-            f'<font color="#7A8C82" size="7"><b>{label}</b></font><br/>'
-            f'<font color="#2E3A34" size="12"><b>{safe(value)}</b></font>',
+            f'<font color="#7A8C82" size="8"><b>{label}</b></font><br/>'
+            f'<font color="#2E3A34" size="14"><b>{safe(value)}</b></font>',
             ParagraphStyle(
                 f"Sum_{i}",
                 fontName="Helvetica-Bold",
-                leading=14,
+                leading=16,
                 alignment=TA_CENTER,
             ),
         )
@@ -432,10 +473,10 @@ def _render_card_pdf(data: dict):
         ("INNERGRID",  (0, 0), (-1, -1), 0.4, LINE),
         ("BOX",        (0, 0), (-1, -1), 0.6, SAGE),
         ("VALIGN",     (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 3),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
     ]))
-    story += [summary_table, Spacer(1, 0.18 * cm)]
+    story += [summary_table, Spacer(1, 0.25 * cm)]
 
     # ---------------- remarks ----------------
     average_value = summary.get("average")
@@ -445,11 +486,11 @@ def _render_card_pdf(data: dict):
     def remark_panel(title, text, bg, border, spine):
         content = [
             Paragraph(title, section_style),
-            Spacer(1, 2),
+            Spacer(1, 3),
             Paragraph(safe(text) if text else "______________________________", remark_text),
         ]
         return panel(content, width=8.85, bg=bg, border=border, spine=spine,
-                     pad_top=3, pad_bottom=4, pad_lr=6)
+                     pad_top=5, pad_bottom=7, pad_lr=7)
 
     teacher_panel = remark_panel("CLASS TEACHER'S REMARKS", teacher_remark, bg=GOLD_PALE, border=GOLD, spine=GOLD)
     principal_panel = remark_panel("PRINCIPAL'S REMARKS", principal_remark, bg=SAGE_TINT, border=SAGE, spine=SAGE_DEEP)
@@ -463,7 +504,7 @@ def _render_card_pdf(data: dict):
         ("TOPPADDING",   (0, 0), (-1, -1), 0),
         ("BOTTOMPADDING",(0, 0), (-1, -1), 0),
     ]))
-    story += [remarks_row, Spacer(1, 0.18 * cm)]
+    story += [remarks_row, Spacer(1, 0.25 * cm)]
 
     # ---------------- principal signature only ----------------
     sig_path = assets_dir / "sig.png"
@@ -473,15 +514,15 @@ def _render_card_pdf(data: dict):
             from PIL import Image as PILImage
             with PILImage.open(sig_path) as im:
                 w_px, h_px = im.size
-            max_h = 1.2 * cm
+            max_h = 1.4 * cm
             ratio = w_px / h_px if h_px else 3.0
             sig_h = max_h
-            sig_w = min(max_h * ratio, 5.0 * cm)
+            sig_w = min(max_h * ratio, 5.5 * cm)
             principal_sig_img = RLImage(
                 str(sig_path), width=sig_w, height=sig_h, kind="proportional"
             )
         except Exception:
-            principal_sig_img = RLImage(str(sig_path), width=3.8 * cm, height=1.2 * cm, kind="proportional")
+            principal_sig_img = RLImage(str(sig_path), width=4.2 * cm, height=1.4 * cm, kind="proportional")
 
     sig_content = []
     if principal_sig_img:
@@ -494,12 +535,12 @@ def _render_card_pdf(data: dict):
     sig_table.setStyle(TableStyle([
         ("ALIGN",  (0, 0), (-1, -1), "CENTER"),
         ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
-        ("TOPPADDING",   (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING",(0, 0), (-1, -1), 4),
+        ("TOPPADDING",   (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING",(0, 0), (-1, -1), 5),
         ("LEFTPADDING",  (0, 0), (-1, -1), 0),
         ("RIGHTPADDING", (0, 0), (-1, -1), 0),
     ]))
-    story += [KeepTogether(sig_table), Spacer(1, 0.15 * cm)]
+    story += [KeepTogether(sig_table), Spacer(1, 0.2 * cm)]
 
     # ---------------- footer ----------------
     footer = Table(
@@ -507,9 +548,9 @@ def _render_card_pdf(data: dict):
         colWidths=[18.4 * cm],
     )
     footer.setStyle(TableStyle([
-        ("LINEABOVE", (0, 0), (-1, 0), 0.8, GOLD),
-        ("TOPPADDING",   (0, 0), (-1, -1), 3),
-        ("BOTTOMPADDING",(0, 0), (-1, -1), 3),
+        ("LINEABOVE", (0, 0), (-1, 0), 1.0, GOLD),
+        ("TOPPADDING",   (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING",(0, 0), (-1, -1), 5),
     ]))
     story.append(footer)
 

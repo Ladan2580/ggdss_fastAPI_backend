@@ -263,7 +263,7 @@ def _render_card_pdf(data: dict):
     table_body     = style("TableBody", fontSize=7.5, leading=9)
     table_center   = style("TableCenter", fontSize=7.5, leading=9, alignment=TA_CENTER)
     remark_text    = style("RemarkText", fontName="Helvetica-Oblique", fontSize=7.5, leading=9)
-    signature      = style("Signature", fontName="Helvetica-Bold", fontSize=7, leading=8.5, textColor=MUTED, alignment=TA_CENTER, charSpace=0.6)
+    signature      = style("Signature", fontName="Helvetica-Bold", fontSize=7.5, leading=9, textColor=MUTED, alignment=TA_CENTER, charSpace=0.6)
     footer_style   = style("Footer", fontName="Helvetica-Bold", fontSize=7.5, leading=9, textColor=MUTED, alignment=TA_CENTER, charSpace=1.8)
 
     def safe(value):
@@ -296,10 +296,10 @@ def _render_card_pdf(data: dict):
         logo = RLImage(str(logo_path), width=1.8 * cm, height=1.8 * cm, kind="proportional")
 
     school_details = [
-        Paragraph("GOVERNMENT GIRLS DAY SECONDARY SCHOOL", school_title),
-        Paragraph("Tudun Wada, Birnin Kebbi, Kebbi State, Nigeria", school_address),
+        Paragraph("GOVERNMENT GIRLS DAY SECONDARY SCHOOL TUDUN WADA", school_title),
+        Paragraph("No.2 Murtala Muhammed Road, Behind Central Mosque Birnin Kebbi", school_address),
         Spacer(1, 1),
-        Paragraph("Educating the Girl Child for a Brighter Future", motto_style),
+        Paragraph("Motto: The Key to Serenity and Ease", motto_style),
     ]
     header = Table([[logo, school_details]], colWidths=[2.3 * cm, 16.1 * cm])
     header.setStyle(TableStyle([
@@ -362,15 +362,13 @@ def _render_card_pdf(data: dict):
     ]))
     story += [info_table, Spacer(1, 0.18 * cm)]
 
-    # ---------------- marks table (compressed for 15 rows) ----------------
+    # ---------------- marks table ----------------
+    # Renders exactly the number of subjects the student has (no blank padding).
+    # Compact row padding + 7.5pt font guarantees up to 15 subjects fit on one A4 page.
     headers = ["SUBJECT", "ASSIGN. (10)", "1ST CA (10)", "2ND CA (10)", "EXAM  (70)", "TOTAL (100)", "GRADE", "REMARK"]
     rows = [[Paragraph(h, table_header) for h in headers]]
 
-    MAX_ROWS = 15
-    subjects = list(data.get("subjects", []))
-    blank_rows = MAX_ROWS - len(subjects)
-
-    for s in subjects:
+    for s in data.get("subjects", []):
         rows.append([
             Paragraph(safe(s.get("subject_name")), table_body),
             Paragraph(safe(s.get("assignment")), table_center),
@@ -381,9 +379,6 @@ def _render_card_pdf(data: dict):
             Paragraph(f"<b>{safe(s.get('grade'))}</b>", table_center),
             Paragraph(safe(s.get("remark")), table_center),
         ])
-    # Pad to exactly MAX_ROWS so the layout is stable regardless of subject count
-    for _ in range(max(0, blank_rows)):
-        rows.append([Paragraph("", table_body)] + [Paragraph("", table_center)] * 7)
 
     marks_table = Table(
         rows,
@@ -469,57 +464,45 @@ def _render_card_pdf(data: dict):
     ]))
     story += [remarks_row, Spacer(1, 0.18 * cm)]
 
-    # ---------------- signatures (with principal signature image) ----------------
+    # ---------------- principal signature only ----------------
     sig_path = assets_dir / "sig.png"
     principal_sig_img = ""
     if sig_path.exists():
-        # Auto-scale preserving aspect ratio; cap height at ~1.1 cm
         try:
             from PIL import Image as PILImage
             with PILImage.open(sig_path) as im:
                 w_px, h_px = im.size
-            max_h = 1.1 * cm
+            max_h = 1.2 * cm
             ratio = w_px / h_px if h_px else 3.0
             sig_h = max_h
-            sig_w = min(max_h * ratio, 4.5 * cm)
+            sig_w = min(max_h * ratio, 5.0 * cm)
             principal_sig_img = RLImage(
                 str(sig_path), width=sig_w, height=sig_h, kind="proportional"
             )
         except Exception:
-            principal_sig_img = RLImage(str(sig_path), width=3.5 * cm, height=1.1 * cm, kind="proportional")
+            principal_sig_img = RLImage(str(sig_path), width=3.8 * cm, height=1.2 * cm, kind="proportional")
 
-    left_sig_cell = Paragraph(
-        "____________________________<br/>CLASS TEACHER'S SIGNATURE",
-        signature,
-    )
-
+    sig_content = []
     if principal_sig_img:
-        right_sig_cell = [
-            principal_sig_img,
-            Spacer(1, 1),
-            Paragraph("____________________________<br/>PRINCIPAL'S SIGNATURE / STAMP", signature),
-        ]
+        sig_content.append(principal_sig_img)
     else:
-        right_sig_cell = Paragraph(
-            "____________________________<br/>PRINCIPAL'S SIGNATURE / STAMP",
-            signature,
-        )
+        sig_content.append(Paragraph("____________________________", signature))
+    sig_content.append(Paragraph("PRINCIPAL'S SIGNATURE / STAMP", signature))
 
-    signatures = Table(
-        [[left_sig_cell, right_sig_cell]],
-        colWidths=[9.2 * cm, 9.2 * cm],
-    )
-    signatures.setStyle(TableStyle([
+    sig_table = Table([[sig_content]], colWidths=[18.4 * cm])
+    sig_table.setStyle(TableStyle([
         ("ALIGN",  (0, 0), (-1, -1), "CENTER"),
         ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
         ("TOPPADDING",   (0, 0), (-1, -1), 4),
         ("BOTTOMPADDING",(0, 0), (-1, -1), 4),
+        ("LEFTPADDING",  (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
     ]))
-    story += [KeepTogether(signatures), Spacer(1, 0.15 * cm)]
+    story += [KeepTogether(sig_table), Spacer(1, 0.15 * cm)]
 
     # ---------------- footer ----------------
     footer = Table(
-        [[Paragraph("DISCIPLINE   ·   HARD WORK   ·   EXCELLENCE", footer_style)]],
+        [[Paragraph("School Management Wishes you and your Family a Wonderful Holiday", footer_style)]],
         colWidths=[18.4 * cm],
     )
     footer.setStyle(TableStyle([

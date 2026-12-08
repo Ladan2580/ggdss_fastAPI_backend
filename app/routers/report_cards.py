@@ -255,7 +255,7 @@ async def get_class_report_cards_pdf(
     session_id: str,
     class_id: str,
     max_students: int = 100,
-    _=Depends(require_roles(*ALLOWED)),
+    
 ):
     """One-click bulk print: every student in the class → one PDF,
     one report card per A4 page."""

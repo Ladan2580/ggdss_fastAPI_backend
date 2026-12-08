@@ -78,6 +78,43 @@ def _dedupe_subject_results(results):
 
 
 # ============================================================
+# HELPERS — student de-duplication
+# ============================================================
+def _student_key(s):
+    """Identity key for a student, so duplicate records collapse together.
+
+    Uses the admission number (case/space-insensitive). If there is no
+    admission number, falls back to the normalised full name. If neither
+    exists, the record's own _id is used so it is never merged by mistake.
+    """
+    adm = "".join(str(s.get("admission_no") or "").split()).upper()
+    if adm:
+        return "adm:" + adm
+    name = " ".join(str(s.get("full_name") or "").lower().split())
+    if name:
+        return "name:" + name
+    return "id:" + str(s.get("_id"))
+
+
+def _dedupe_students(students, result_counts=None):
+    """Keep exactly one student record per identity key.
+
+    When duplicates exist, the record with the most published subject
+    results wins (so the one that actually holds the marks is kept);
+    ties go to the most recently created record (highest _id).
+    """
+    result_counts = result_counts or {}
+    best = {}
+    for s in students:
+        key = _student_key(s)
+        score = (result_counts.get(str(s["_id"]), 0), str(s["_id"]))
+        current = best.get(key)
+        if current is None or score > current[0]:
+            best[key] = (score, s)
+    return [s for _, s in best.values()]
+
+
+# ============================================================
 # DATA BUILDING — one student
 # ============================================================
 async def _build_card(
@@ -188,13 +225,28 @@ async def _build_card(
                         r["assignment"] + r["first_ca"] + r["second_ca"] + r["exam"]
                     )
 
+        # Collapse duplicate student records (same admission no. / name)
+        # so they don't inflate class size or push others down the ranking.
+        id_to_key = {}
+        stu_docs = await db.students.find(
+            {"_id": {"$in": [rows[0]["student_id"] for rows in grouped.values()]}}
+        ).to_list(2000)
+        for sd in stu_docs:
+            id_to_key[str(sd["_id"])] = _student_key(sd)
+
+        key_totals = {}
+        for s_id, tot in student_totals.items():
+            k = id_to_key.get(s_id, "id:" + s_id)
+            key_totals[k] = max(tot, key_totals.get(k, 0))
+
         sorted_totals = sorted(
-            student_totals.items(), key=lambda x: x[1], reverse=True
+            key_totals.items(), key=lambda x: x[1], reverse=True
         )
         class_size = len(sorted_totals)
 
-        for index, (s_id, _) in enumerate(sorted_totals):
-            if s_id == student_id:
+        my_key = _student_key(student)
+        for index, (k, _) in enumerate(sorted_totals):
+            if k == my_key:
                 pos = index + 1
                 break
 
@@ -267,6 +319,15 @@ async def _build_class_cards(
         {"_id": {"$in": list(student_id_set)}}
     ).to_list(500)
 
+    # Count distinct published subjects per student so that, if the same
+    # student exists twice, the record that holds the marks is the one kept.
+    subj_sets = {}
+    for r in results:
+        if r.get("student_id") is not None and r.get("subject_id") is not None:
+            subj_sets.setdefault(str(r["student_id"]), set()).add(str(r["subject_id"]))
+    result_counts = {k: len(v) for k, v in subj_sets.items()}
+
+    students = _dedupe_students(students, result_counts)
     students.sort(key=lambda s: str(s.get("admission_no") or ""))
     students = students[:max_students]
 

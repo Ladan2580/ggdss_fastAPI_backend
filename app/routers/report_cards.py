@@ -18,6 +18,7 @@ from reportlab.platypus import (
     Table,
     TableStyle,
     Image as RLImage,
+    PageBreak,
 )
 
 from ..database import db
@@ -30,7 +31,7 @@ ALLOWED = ("super_admin", "school_admin", "teacher")
 
 
 # ============================================================
-# DATA BUILDING
+# DATA BUILDING — one student
 # ============================================================
 async def _build_card(
     session_id: str,
@@ -160,6 +161,72 @@ async def _build_card(
 
 
 # ============================================================
+# DATA BUILDING — entire class
+# ============================================================
+async def _build_class_cards(
+    session_id: str,
+    class_id: str,
+    max_students: int = 100,
+):
+    """Build report-card dicts for every student in a class who has
+    published results in the given session."""
+
+    # Validate session & class exist up front
+    session = await db.sessions.find_one({"_id": oid(session_id)})
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    cls = await db.classes.find_one({"_id": oid(class_id)})
+    if not cls:
+        raise HTTPException(status_code=404, detail="Class not found")
+
+    # All student IDs that have at least one published result for this
+    # session+class
+    results = await db.subject_results.find({
+        "session_id": oid(session_id),
+        "class_id": oid(class_id),
+        "status": "published",
+    }).to_list(20000)
+
+    student_id_set = {r["student_id"] for r in results if r.get("student_id")}
+    if not student_id_set:
+        raise HTTPException(
+            status_code=404,
+            detail="No published results found for this class and session",
+        )
+
+    # Load students in one query, sort by admission number
+    students = await db.students.find(
+        {"_id": {"$in": list(student_id_set)}}
+    ).to_list(500)
+
+    students.sort(key=lambda s: str(s.get("admission_no") or ""))
+    students = students[:max_students]
+
+    cards = []
+    for s in students:
+        try:
+            card = await _build_card(session_id, class_id, str(s["_id"]))
+            cards.append(card)
+        except HTTPException:
+            continue
+        except Exception as exc:
+            if os.environ.get("REPORT_CARD_DEBUG"):
+                print(f"[_build_class_cards] skip {s.get('admission_no')}: {exc}", file=sys.stderr)
+            continue
+
+    if not cards:
+        raise HTTPException(status_code=404, detail="No report cards could be generated")
+
+    return {
+        "session_name": session["name"],
+        "term": session["term"],
+        "class_name": cls["name"],
+        "cards": cards,
+    }
+
+
+# ============================================================
 # ROUTES
 # ============================================================
 @router.get("")
@@ -183,11 +250,45 @@ async def get_report_card_pdf(
     return _render_card_pdf(data)
 
 
+@router.get("/pdf/class")
+async def get_class_report_cards_pdf(
+    session_id: str,
+    class_id: str,
+    max_students: int = 100,
+    _=Depends(require_roles(*ALLOWED)),
+):
+    """One-click bulk print: every student in the class → one PDF,
+    one report card per A4 page."""
+    if max_students < 1:
+        raise HTTPException(status_code=400, detail="max_students must be >= 1")
+    if max_students > 500:
+        max_students = 500
+
+    bulk = await _build_class_cards(session_id, class_id, max_students=max_students)
+    return _render_bulk_pdf(bulk)
+
+
 # ============================================================
-# PDF RENDERER  (single A4 page, up to 15 subjects, page-filling)
+# PDF RENDERER — shared layout constants
 # ============================================================
-def _render_card_pdf(data: dict):
-    """Render a student report card as a single-page A4 PDF that fills the page."""
+def _make_doc(buf, title: str):
+    return SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        rightMargin=0.8 * cm,
+        leftMargin=0.8 * cm,
+        topMargin=0.45 * cm,
+        bottomMargin=0.45 * cm,
+        title=title,
+        author="Government Girls Day Secondary School",
+    )
+
+
+# ============================================================
+# PDF RENDERER — one card → list of flowables
+# ============================================================
+def _build_card_story(data: dict):
+    """Return the list of flowables for a single student's report card."""
 
     # ---------------- palette ----------------
     INK       = colors.HexColor("#2E3A34")
@@ -239,19 +340,6 @@ def _render_card_pdf(data: dict):
             return str(supplied)
         return datetime.now().strftime("%d %B %Y")
 
-    # ---------------- document ----------------
-    buf = BytesIO()
-    doc = SimpleDocTemplate(
-        buf,
-        pagesize=A4,
-        rightMargin=MARGIN_LR,
-        leftMargin=MARGIN_LR,
-        topMargin=MARGIN_TB,
-        bottomMargin=MARGIN_TB,
-        title="Student Report Card",
-        author="Government Girls Day Secondary School",
-    )
-
     # ---------------- styles ----------------
     def style(name, **kw):
         base = dict(fontName="Helvetica", fontSize=9, leading=11.5, textColor=INK, alignment=0)
@@ -298,12 +386,9 @@ def _render_card_pdf(data: dict):
         except Exception:
             return 0
 
-    # ---------------- assets folder ----------------
+    # ---------------- assets ----------------
     assets_dir = Path(__file__).resolve().parent.parent / "assets"
 
-    # ============================================================
-    # BUILD EVERY NON-MARKS FLOWABLE FIRST, then measure
-    # ============================================================
     # -------- header --------
     logo_path = assets_dir / "school_logo.jpeg"
     logo = ""
@@ -433,7 +518,7 @@ def _render_card_pdf(data: dict):
         ("BOTTOMPADDING",(0, 0), (-1, -1), 0),
     ]))
 
-    # -------- principal signature (bigger now) --------
+    # -------- principal signature --------
     sig_path = assets_dir / "sig.png"
     principal_sig_img = None
     if sig_path.exists():
@@ -442,8 +527,8 @@ def _render_card_pdf(data: dict):
             with PILImage.open(sig_path) as im:
                 w_px, h_px = im.size
             ratio = (w_px / h_px) if h_px else 3.0
-            target_h = 2.6 * cm                              # bigger (was 1.8)
-            target_w = min(target_h * ratio, 9.5 * cm)       # bigger cap (was 7.0)
+            target_h = 2.6 * cm
+            target_w = min(target_h * ratio, 9.5 * cm)
             principal_sig_img = RLImage(
                 str(sig_path), width=target_w, height=target_h, kind="proportional"
             )
@@ -500,21 +585,20 @@ def _render_card_pdf(data: dict):
         available_for_marks = MIN_MARKS_H
 
     # ============================================================
-    # BUILD THE MARKS TABLE WITH COMPUTED ROW PADDING
-    # (very tight subject rows; larger space goes to the signature)
+    # MARKS TABLE
     # ============================================================
     subjects = list(data.get("subjects", []))
     n_data_rows = max(1, len(subjects))
 
-    HEADER_ROW_H = 12            # [was 14]
-    body_leading = 11            # must match table_body/table_center leading
-    min_row_h    = 8.5           # [was 10.0]
-    max_row_h    = 20.0          # [was 26.0]
+    HEADER_ROW_H = 12
+    body_leading = 11
+    min_row_h    = 8.5
+    max_row_h    = 20.0
 
     rows_space = available_for_marks - HEADER_ROW_H - 6
     per_row_h = rows_space / n_data_rows
     per_row_h = max(min_row_h, min(per_row_h, max_row_h))
-    pad_v = max(0.3, (per_row_h - body_leading) / 2)   # [was 0.8]
+    pad_v = max(0.3, (per_row_h - body_leading) / 2)
 
     headers = ["SUBJECT", "ASSIGN. (10)", "1ST CA (10)", "2ND CA (10)", "EXAM  (70)", "TOTAL (100)", "GRADE", "REMARK"]
     rows = [[Paragraph(h, table_header) for h in headers]]
@@ -546,18 +630,18 @@ def _render_card_pdf(data: dict):
         ("BACKGROUND", (5, 1), (6, -1), GOLD_PALE),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("ALIGN",  (1, 0), (-1, -1), "CENTER"),
-        ("LEFTPADDING",  (0, 0), (-1, -1), 2),          # [was 3]
-        ("RIGHTPADDING", (0, 0), (-1, -1), 2),          # [was 3]
+        ("LEFTPADDING",  (0, 0), (-1, -1), 2),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 2),
         ("TOPPADDING",   (0, 1), (-1, -1), pad_v),
         ("BOTTOMPADDING",(0, 1), (-1, -1), pad_v),
-        ("TOPPADDING",   (0, 0), (-1, 0), 2),            # [was 3]
-        ("BOTTOMPADDING",(0, 0), (-1, 0), 2),            # [was 3]
+        ("TOPPADDING",   (0, 0), (-1, 0), 2),
+        ("BOTTOMPADDING",(0, 0), (-1, 0), 2),
     ]))
 
     # ============================================================
-    # ASSEMBLE THE STORY
+    # ASSEMBLE
     # ============================================================
-    story = [
+    return [
         header,
         Spacer(1, spacer_pt),
         title_block,
@@ -575,11 +659,46 @@ def _render_card_pdf(data: dict):
         footer,
     ]
 
-    # ---------------- build ----------------
-    doc.build(story)
+
+# ============================================================
+# PDF RENDERER — single student
+# ============================================================
+def _render_card_pdf(data: dict):
+    buf = BytesIO()
+    doc = _make_doc(buf, "Student Report Card")
+    doc.build(_build_card_story(data))
     return _stream_pdf(buf, "report_card.pdf")
 
 
+# ============================================================
+# PDF RENDERER — entire class (one card per page)
+# ============================================================
+def _render_bulk_pdf(bulk: dict):
+    buf = BytesIO()
+    class_name = bulk.get("class_name") or "Class"
+    term = bulk.get("term") or ""
+    session_name = bulk.get("session_name") or ""
+    title = f"Report Cards — {class_name} — {term} {session_name}".strip()
+
+    doc = _make_doc(buf, title)
+
+    story = []
+    for idx, card in enumerate(bulk["cards"]):
+        if idx > 0:
+            story.append(PageBreak())
+        story.extend(_build_card_story(card))
+
+    doc.build(story)
+
+    safe_class = "".join(c if c.isalnum() else "_" for c in class_name).strip("_") or "class"
+    safe_term = "".join(c if c.isalnum() else "_" for c in term).strip("_") or "term"
+    filename = f"report_cards_{safe_class}_{safe_term}.pdf"
+    return _stream_pdf(buf, filename)
+
+
+# ============================================================
+# RESPONSE HELPER
+# ============================================================
 def _stream_pdf(buf, filename):
     return Response(
         content=buf.getvalue(),

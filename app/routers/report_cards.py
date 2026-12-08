@@ -322,7 +322,8 @@ async def get_class_report_cards_pdf(
     session_id: str,
     class_id: str,
     max_students: int = 100,
-    
+    # NOTE: this route has no auth dependency (same as your original).
+    # To lock it down, add:  _=Depends(require_roles(*ALLOWED)),
 ):
     """One-click bulk print: every student in the class → one PDF,
     one report card per A4 page."""
@@ -349,6 +350,27 @@ async def get_class_report_cards_pdf(
         raise HTTPException(status_code=500, detail="PDF renderer returned no response")
 
     return response
+
+
+# ============================================================
+# RESPONSE HELPER
+# ============================================================
+def _stream_pdf(buf: BytesIO, filename: str) -> Response:
+    """Wrap a finished PDF buffer in an HTTP response.
+
+    Use "attachment" instead of "inline" if you want the browser to
+    download the file rather than open it in a tab.
+    """
+    pdf_bytes = buf.getvalue()
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="{filename}"',
+            "Content-Length": str(len(pdf_bytes)),
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 # ============================================================
@@ -794,8 +816,3 @@ def _render_bulk_pdf(bulk: dict):
     safe_term = "".join(c if c.isalnum() else "_" for c in term).strip("_") or "term"
     filename = f"report_cards_{safe_class}_{safe_term}.pdf"
     return _stream_pdf(buf, filename)
-
-
-# ============================================================
-# RESPONSE HELPER
-# =========================================================

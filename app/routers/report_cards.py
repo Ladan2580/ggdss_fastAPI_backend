@@ -31,6 +31,53 @@ ALLOWED = ("super_admin", "school_admin", "teacher")
 
 
 # ============================================================
+# HELPERS — result de-duplication
+# ============================================================
+def _result_sort_key(r):
+    """Sort key so the *latest* result for a subject wins.
+
+    Prefers updated_at, then created_at, then _id.
+    All are normalized to ISO strings for safe comparison.
+    """
+    def _norm(v):
+        if v is None:
+            return ""
+        if isinstance(v, datetime):
+            return v.isoformat()
+        return str(v)
+
+    return (
+        _norm(r.get("updated_at")),
+        _norm(r.get("created_at")),
+        _norm(r.get("_id")),
+    )
+
+
+def _dedupe_subject_results(results):
+    """Keep exactly one result per subject_id.
+
+    If multiple documents exist for the same subject (e.g. re-entered
+    results), the most recently updated one is kept. Results without a
+    usable subject_id are preserved as-is (keyed by their own _id) so
+    nothing is silently dropped.
+    """
+    by_subject = {}
+    no_subject = []
+
+    for r in results:
+        sid = r.get("subject_id")
+        if sid is None:
+            no_subject.append(r)
+            continue
+        key = str(sid)
+        existing = by_subject.get(key)
+        if existing is None or _result_sort_key(r) > _result_sort_key(existing):
+            by_subject[key] = r
+
+    return list(by_subject.values()) + no_subject
+
+
+# ============================================================
 # DATA BUILDING — one student
 # ============================================================
 async def _build_card(
@@ -57,7 +104,11 @@ async def _build_card(
         "student_id": oid(student_id),
         "status": "published",
     }
-    subject_results = await db.subject_results.find(flt).to_list(200)
+    raw_results = await db.subject_results.find(flt).to_list(200)
+
+    # ---- De-duplicate: one row per subject only ----
+    subject_results = _dedupe_subject_results(raw_results)
+
     subject_map = {
         str(s["_id"]): s["name"]
         for s in await db.subjects.find({}).to_list(500)
@@ -98,6 +149,9 @@ async def _build_card(
             "remark": remark,
         })
 
+    # Stable, predictable order (subject name, then id)
+    subjects_out.sort(key=lambda s: (s["subject_name"] or "", s["subject_id"]))
+
     offered = passed + failed
     average = round(total / offered, 2) if offered else 0
 
@@ -112,18 +166,31 @@ async def _build_card(
             "status": "published",
         }).to_list(10000)
 
-        student_totals = {}
+        # Group raw results by student, then dedupe per student so
+        # duplicate subject docs don't inflate a student's total.
+        grouped = {}
         for r in all_results:
             s_id = str(r["student_id"])
-            if s_id not in student_totals:
-                student_totals[s_id] = 0
+            grouped.setdefault(s_id, []).append(r)
 
-            if None not in (r.get("assignment"), r.get("first_ca"), r.get("second_ca"), r.get("exam")):
-                student_totals[s_id] += (
-                    r["assignment"] + r["first_ca"] + r["second_ca"] + r["exam"]
-                )
+        student_totals = {}
+        for s_id, rows in grouped.items():
+            deduped = _dedupe_subject_results(rows)
+            student_totals[s_id] = 0
+            for r in deduped:
+                if None not in (
+                    r.get("assignment"),
+                    r.get("first_ca"),
+                    r.get("second_ca"),
+                    r.get("exam"),
+                ):
+                    student_totals[s_id] += (
+                        r["assignment"] + r["first_ca"] + r["second_ca"] + r["exam"]
+                    )
 
-        sorted_totals = sorted(student_totals.items(), key=lambda x: x[1], reverse=True)
+        sorted_totals = sorted(
+            student_totals.items(), key=lambda x: x[1], reverse=True
+        )
         class_size = len(sorted_totals)
 
         for index, (s_id, _) in enumerate(sorted_totals):
@@ -588,6 +655,19 @@ def _build_card_story(data: dict):
     # MARKS TABLE
     # ============================================================
     subjects = list(data.get("subjects", []))
+
+    # Defensive guard: never render the same subject twice even if an
+    # upstream caller supplied duplicate rows.
+    _seen = set()
+    _unique_subjects = []
+    for s in subjects:
+        key = s.get("subject_id") or s.get("subject_name")
+        if key in _seen:
+            continue
+        _seen.add(key)
+        _unique_subjects.append(s)
+    subjects = _unique_subjects
+
     n_data_rows = max(1, len(subjects))
 
     HEADER_ROW_H = 12
@@ -692,21 +772,4 @@ def _render_bulk_pdf(bulk: dict):
 
     safe_class = "".join(c if c.isalnum() else "_" for c in class_name).strip("_") or "class"
     safe_term = "".join(c if c.isalnum() else "_" for c in term).strip("_") or "term"
-    filename = f"report_cards_{safe_class}_{safe_term}.pdf"
-    return _stream_pdf(buf, filename)
-
-
-# ============================================================
-# RESPONSE HELPER
-# ============================================================
-def _stream_pdf(buf, filename):
-    return Response(
-        content=buf.getvalue(),
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
-            "Pragma": "no-cache",
-            "Expires": "0"
-        },
-    )
+   

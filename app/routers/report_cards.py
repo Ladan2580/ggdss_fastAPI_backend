@@ -322,7 +322,7 @@ async def get_class_report_cards_pdf(
     session_id: str,
     class_id: str,
     max_students: int = 100,
-    
+    _=Depends(require_roles(*ALLOWED)),
 ):
     """One-click bulk print: every student in the class → one PDF,
     one report card per A4 page."""
@@ -332,7 +332,23 @@ async def get_class_report_cards_pdf(
         max_students = 500
 
     bulk = await _build_class_cards(session_id, class_id, max_students=max_students)
-    return _render_bulk_pdf(bulk)
+
+    if not bulk or not bulk.get("cards"):
+        raise HTTPException(status_code=404, detail="No report cards could be generated")
+
+    try:
+        response = _render_bulk_pdf(bulk)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if os.environ.get("REPORT_CARD_DEBUG"):
+            print(f"[bulk] render error: {exc}", file=sys.stderr)
+        raise HTTPException(status_code=500, detail=f"PDF generation failed: {exc}")
+
+    if response is None:
+        raise HTTPException(status_code=500, detail="PDF renderer returned no response")
+
+    return response
 
 
 # ============================================================
@@ -754,6 +770,10 @@ def _render_card_pdf(data: dict):
 # PDF RENDERER — entire class (one card per page)
 # ============================================================
 def _render_bulk_pdf(bulk: dict):
+    cards = bulk.get("cards") or []
+    if not cards:
+        raise HTTPException(status_code=404, detail="No report cards to render")
+
     buf = BytesIO()
     class_name = bulk.get("class_name") or "Class"
     term = bulk.get("term") or ""
@@ -763,7 +783,7 @@ def _render_bulk_pdf(bulk: dict):
     doc = _make_doc(buf, title)
 
     story = []
-    for idx, card in enumerate(bulk["cards"]):
+    for idx, card in enumerate(cards):
         if idx > 0:
             story.append(PageBreak())
         story.extend(_build_card_story(card))
@@ -772,4 +792,10 @@ def _render_bulk_pdf(bulk: dict):
 
     safe_class = "".join(c if c.isalnum() else "_" for c in class_name).strip("_") or "class"
     safe_term = "".join(c if c.isalnum() else "_" for c in term).strip("_") or "term"
-   
+    filename = f"report_cards_{safe_class}_{safe_term}.pdf"
+    return _stream_pdf(buf, filename)
+
+
+# ============================================================
+# RESPONSE HELPER
+# =========================================================

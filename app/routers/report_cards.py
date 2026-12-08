@@ -630,7 +630,7 @@ def _build_card_story(data: dict):
         ("TOTAL SCORE", summary.get("total_score", "—")),
         ("AVERAGE",     summary.get("average", "—")),
         ("POSITION",    summary.get("position") or "—"),
-        ("CLASS SIZE",  summary.get("class_size") or "—"),
+        ("CLASS SIZE",  80),
         ("PASSED",      summary.get("passed", 0)),
         ("FAILED",      summary.get("failed", 0)),
     ]

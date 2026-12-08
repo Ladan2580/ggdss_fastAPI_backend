@@ -22,10 +22,12 @@ from reportlab.platypus import (
 )
 
 from ..database import db
+from ..dependencies import require_roles
 from ..helpers import oid, grade_for
 from .results import get_grading
 
 router = APIRouter(prefix="/report-cards", tags=["report-cards"])
+ALLOWED = ("super_admin", "school_admin", "teacher")
 
 
 # ============================================================
@@ -292,13 +294,14 @@ async def _build_class_cards(
 
 
 # ============================================================
-# ROUTES  (unprotected)
+# ROUTES
 # ============================================================
 @router.get("")
 async def get_report_card(
     session_id: str,
     class_id: str,
     student_id: str,
+    _=Depends(require_roles(*ALLOWED)),
 ):
     return await _build_card(session_id, class_id, student_id)
 
@@ -308,6 +311,7 @@ async def get_report_card_pdf(
     session_id: str,
     class_id: str,
     student_id: str,
+    _=Depends(require_roles(*ALLOWED)),
 ):
     data = await _build_card(session_id, class_id, student_id)
     return _render_card_pdf(data)
@@ -318,6 +322,7 @@ async def get_class_report_cards_pdf(
     session_id: str,
     class_id: str,
     max_students: int = 100,
+    
 ):
     """One-click bulk print: every student in the class → one PDF,
     one report card per A4 page."""
@@ -793,11 +798,4 @@ def _render_bulk_pdf(bulk: dict):
 
 # ============================================================
 # RESPONSE HELPER
-# ============================================================
-def _stream_pdf(buf, filename):
-    return Response(
-        content=buf.getvalue(),
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Cache-Control": "no-store, no-cache,
+# =========================================================

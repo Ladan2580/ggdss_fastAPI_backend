@@ -227,16 +227,30 @@ async def _build_card(
 
         # Collapse duplicate student records (same admission no. / name)
         # so they don't inflate class size or push others down the ranking.
+        #
+        # CRITICAL FIX: only count students whose class_id matches the
+        # requested class.  This prevents students from other classes
+        # (e.g. a student who was moved or has stale results referencing
+        # this class) from inflating the class size.
         id_to_key = {}
         stu_docs = await db.students.find(
             {"_id": {"$in": [rows[0]["student_id"] for rows in grouped.values()]}}
         ).to_list(2000)
         for sd in stu_docs:
+            # ---- class membership check ----
+            sd_class = sd.get("class_id")
+            if sd_class is None or str(sd_class) != str(class_id):
+                # Skip students not belonging to this class
+                continue
             id_to_key[str(sd["_id"])] = _student_key(sd)
 
+        # Only include totals for students that passed the class filter
         key_totals = {}
         for s_id, tot in student_totals.items():
-            k = id_to_key.get(s_id, "id:" + s_id)
+            k = id_to_key.get(s_id)
+            if k is None:
+                # Student not in this class — exclude from ranking
+                continue
             key_totals[k] = max(tot, key_totals.get(k, 0))
 
         sorted_totals = sorted(
@@ -318,6 +332,21 @@ async def _build_class_cards(
     students = await db.students.find(
         {"_id": {"$in": list(student_id_set)}}
     ).to_list(500)
+
+    # CRITICAL FIX: filter students to only those whose class_id matches
+    # the requested class.  This prevents students from other classes
+    # (who may have stale published results referencing this class_id)
+    # from being included in the class report cards.
+    students = [
+        s for s in students
+        if s.get("class_id") is not None and str(s["class_id"]) == str(class_id)
+    ]
+
+    if not students:
+        raise HTTPException(
+            status_code=404,
+            detail="No students found in this class with published results",
+        )
 
     # Count distinct published subjects per student so that, if the same
     # student exists twice, the record that holds the marks is the one kept.
@@ -779,101 +808,4 @@ def _build_card_story(data: dict):
     per_row_h = max(min_row_h, min(per_row_h, max_row_h))
     pad_v = max(0.3, (per_row_h - body_leading) / 2)
 
-    headers = ["SUBJECT", "ASSIGN. (10)", "1ST CA (10)", "2ND CA (10)", "EXAM  (70)", "TOTAL (100)", "GRADE", "REMARK"]
-    rows = [[Paragraph(h, table_header) for h in headers]]
-
-    for s in subjects:
-        rows.append([
-            Paragraph(safe(s.get("subject_name")), table_body),
-            Paragraph(safe(s.get("assignment")), table_center),
-            Paragraph(safe(s.get("first_ca")), table_center),
-            Paragraph(safe(s.get("second_ca")), table_center),
-            Paragraph(safe(s.get("exam")), table_center),
-            Paragraph(f"<b>{safe(s.get('total'))}</b>", table_center),
-            Paragraph(f"<b>{safe(s.get('grade'))}</b>", table_center),
-            Paragraph(safe(s.get("remark")), table_center),
-        ])
-
-    marks_table = Table(
-        rows,
-        colWidths=[4.6 * cm, 1.7 * cm, 1.65 * cm, 1.65 * cm, 1.7 * cm, 1.75 * cm, 1.65 * cm, 1.9 * cm],
-        repeatRows=1,
-        hAlign="CENTER",
-    )
-    marks_table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), SAGE_PALE),
-        ("TEXTCOLOR",  (0, 0), (-1, 0), SAGE_DEEP),
-        ("LINEBELOW",  (0, 0), (-1, 0), 1.0, SAGE),
-        ("LINEBELOW",  (0, 1), (-1, -1), 0.35, LINE),
-        ("BOX",        (0, 0), (-1, -1), 0.6, SAGE),
-        ("BACKGROUND", (5, 1), (6, -1), GOLD_PALE),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("ALIGN",  (1, 0), (-1, -1), "CENTER"),
-        ("LEFTPADDING",  (0, 0), (-1, -1), 2),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 2),
-        ("TOPPADDING",   (0, 1), (-1, -1), pad_v),
-        ("BOTTOMPADDING",(0, 1), (-1, -1), pad_v),
-        ("TOPPADDING",   (0, 0), (-1, 0), 2),
-        ("BOTTOMPADDING",(0, 0), (-1, 0), 2),
-    ]))
-
-    # ============================================================
-    # ASSEMBLE
-    # ============================================================
-    return [
-        header,
-        Spacer(1, spacer_pt),
-        title_block,
-        Spacer(1, spacer_pt),
-        info_table,
-        Spacer(1, spacer_pt),
-        marks_table,
-        Spacer(1, spacer_pt),
-        summary_table,
-        Spacer(1, spacer_pt),
-        remarks_row,
-        Spacer(1, spacer_pt),
-        sig_table,
-        Spacer(1, spacer_pt),
-        footer,
-    ]
-
-
-# ============================================================
-# PDF RENDERER — single student
-# ============================================================
-def _render_card_pdf(data: dict):
-    buf = BytesIO()
-    doc = _make_doc(buf, "Student Report Card")
-    doc.build(_build_card_story(data))
-    return _stream_pdf(buf, "report_card.pdf")
-
-
-# ============================================================
-# PDF RENDERER — entire class (one card per page)
-# ============================================================
-def _render_bulk_pdf(bulk: dict):
-    cards = bulk.get("cards") or []
-    if not cards:
-        raise HTTPException(status_code=404, detail="No report cards to render")
-
-    buf = BytesIO()
-    class_name = bulk.get("class_name") or "Class"
-    term = bulk.get("term") or ""
-    session_name = bulk.get("session_name") or ""
-    title = f"Report Cards — {class_name} — {term} {session_name}".strip()
-
-    doc = _make_doc(buf, title)
-
-    story = []
-    for idx, card in enumerate(cards):
-        if idx > 0:
-            story.append(PageBreak())
-        story.extend(_build_card_story(card))
-
-    doc.build(story)
-
-    safe_class = "".join(c if c.isalnum() else "_" for c in class_name).strip("_") or "class"
-    safe_term = "".join(c if c.isalnum() else "_" for c in term).strip("_") or "term"
-    filename = f"report_cards_{safe_class}_{safe_term}.pdf"
-    return _stream_pdf(buf, filename)
+   
